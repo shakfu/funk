@@ -1,0 +1,5 @@
+n = 3
+n :: Int
+length [1, 2] :: Int
+\x -> x + 1
+newArray 2 (0 :: Int)

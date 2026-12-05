@@ -22,4 +22,5 @@ prim_values
 registry_lock
 sessions
 thread_rt
+tmp_seq
 wild_pat

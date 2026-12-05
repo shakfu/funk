@@ -1,0 +1,9 @@
+data T = A Int | B deriving (Show, Eq, Ord)
+f (A n) = n; f B = 0
+data T = C [Int] | D Float Float deriving (Show, Eq)
+D 1.5 2.5 == D 1.5 2.5
+show (D 1.5 2.5)
+compare (C [1]) (D 1.0 2.0)
+f (C [1])
+f (A 3)
+:t D 1.0

@@ -1,4 +1,6 @@
 fail -
 fail -
+fail -
 ok   5050
+ok   False
 ok   2

@@ -1,0 +1,7 @@
+True
+"D 1.5 2.5"
+<repl>:1:10: error: no instance `Ord T`
+<repl>:1:4: error: type mismatch: expected `T`, found `T#2`
+  (T#n is the nth definition of a type T)
+3
+D 1.0 :: Float -> T

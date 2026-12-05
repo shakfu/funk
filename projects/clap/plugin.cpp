@@ -109,6 +109,21 @@ struct Timeline {
 		saved = clip;
 	}
 
+	// The evaluator's half of a stop from the audio thread.
+	void unsaveIfStopped()
+	{
+		std::lock_guard<std::mutex> lock(savedMutex);
+		if (unsave.exchange(false)) saved = Clip();
+	}
+
+	// A loaded clip replaces a clear still pending from an earlier reset.
+	void load(const Clip& clip)
+	{
+		std::lock_guard<std::mutex> lock(savedMutex);
+		unsave = false;
+		saved = clip;
+	}
+
 	std::mutex savedMutex;
 	Clip saved;
 };
@@ -209,7 +224,7 @@ private:
 				}
 			}
 			delete tl_.retiredClip.exchange(nullptr);
-			if (tl_.unsave.exchange(false)) tl_.setSaved(Clip());
+			tl_.unsaveIfStopped();
 			if (tl_.cancel.exchange(false)) lang_->stopVoices();
 			if (tl_.silence.exchange(false)) {
 				std::string out;
@@ -740,7 +755,7 @@ private:
 		}
 		// Without it, a project file could open an evaluator to every local process.
 		if (udpFromEnv_) setUdp(flags & kStateUdp);
-		tl_.setSaved(clip);
+		tl_.load(clip);
 		delete tl_.nextClip.exchange(clip.events.empty() ? nullptr : new Clip(std::move(clip)));
 		return true;
 	}

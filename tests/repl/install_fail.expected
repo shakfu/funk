@@ -1,0 +1,9 @@
+runtime error: head: empty list
+1
+<repl>:1:1: error: variable not in scope: `z`
+runtime error: head: empty list
+2
+runtime error: head: empty list
+<repl>:1:1: error: unknown constructor `A`
+D
+5

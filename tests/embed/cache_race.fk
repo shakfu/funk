@@ -1,0 +1,7 @@
+-- foreign imports that several sessions of one process compile at once (cache_race.c)
+foreign import ccall "math.h sin" c_sin :: Float -> Float
+foreign import ccall "math.h pow" c_pow :: Float -> Float -> Float
+foreign import ccall "math.h floor" c_floor :: Float -> Float
+foreign import ccall "string.h strlen" c_strlen :: Ptr CChar -> CSize
+v :: Float
+v = c_sin 1.0 + c_pow 2.0 3.0 + c_floor 2.5

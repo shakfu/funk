@@ -246,15 +246,19 @@ setbpm :: Float ->> ()
 setbpm b = streamSetCps (b / 240.0)
 
 -- cycle c starts at the next window
+-- Up to a billion cycles, 63 years at Tidal's tempo: a host's clock counts
+-- 46,126,080 ticks a cycle in an Int. False for NaN, too.
 setCycle :: Float ->> ()
-setCycle c = streamSetCycle c
+setCycle c = if abs c <= 1.0e9 then streamSetCycle c else error ("setCycle: " ++ show c ++ " is not a cycle from -1e9 to 1e9")
 
 resetCycles :: () ->> ()
 resetCycles _ = setCycle 0.0
 
 -- the slots, n / cps cycles later, as Tidal's doTick shifts them
+-- Up to an hour: a nudge that is not a number, or too far for the clock,
+-- would fail every window from then on.
 nudgeAll :: Float ->> ()
-nudgeAll n = streamSetNudge n
+nudgeAll n = if abs n <= 3600.0 then streamSetNudge n else error ("nudgeAll: " ++ show n ++ " is not a number of seconds from -3600 to 3600")
 
 -- Tidal's processCps: each onset with a `cps` sets the tempo at its start.
 -- At tb: how many, up to 64, then each one's start in units and its cps.

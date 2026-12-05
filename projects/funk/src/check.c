@@ -61,7 +61,8 @@ typedef struct { Type *t, *link; int level; uint64_t cls; } TyTrail; /* a variab
 
 /* check.c's state, one per session (embedding.md, phase 2) */
 typedef struct {
-  Map gmap, cmap, tmap, clsmap;
+  Map gmap, cmap, tmap, clsmap; /* tmap: a type's name as written, and a redefinition's internal one */
+  bool type_keys; /* type_key is printing */
   int level;
   int tvid;
   int tvid0; /* variables made before this input; changes to them are trailed */
@@ -280,9 +281,15 @@ static bool is_tuple_name(const char *s) { return s[0] == '(' && s[1] == ','; }
 typedef VEC(Type *) Names;
 
 /* Name of the i-th variable seen in a message. A rigid variable keeps its
-   name from the signature; the others are lettered, skipping those names. */
+   name from the signature, numbered after the first of that name, as two
+   signatures may each have a `b`; the others are lettered, skipping those
+   names. */
 static const char *var_name(Names *nm, int i) {
-  if (nm->a[i]->skolem && nm->a[i]->vname) return nm->a[i]->vname;
+  if (nm->a[i]->skolem && nm->a[i]->vname) {
+    int same = 0;
+    for (int j = 0; j < i; j++) same += nm->a[j]->skolem && nm->a[j]->vname && !strcmp(nm->a[j]->vname, nm->a[i]->vname);
+    return same ? xsprintf("%s%d", nm->a[i]->vname, same) : nm->a[i]->vname;
+  }
   int k = 0;
   for (int j = 0; j <= i; j++) {
     if (nm->a[j]->skolem && nm->a[j]->vname) continue;
@@ -329,7 +336,9 @@ static void pr(SB *b, Type *t, int prec, Names *nm) {
     sb_puts(b, ")");
   } else {
     if (t->n && prec > 1) sb_puts(b, "(");
-    sb_puts(b, t->name);
+    const char *hash = ST->type_keys ? NULL : strchr(t->name, '#'); /* a redefined type: shown as written */
+    if (hash) sb_printf(b, "%.*s", (int)(hash - t->name), t->name);
+    else sb_puts(b, t->name);
     for (int i = 0; i < t->n; i++) {
       sb_puts(b, " ");
       pr(b, t->args[i], 2, nm);
@@ -343,6 +352,15 @@ static char *tstr(Type *t, Names *nm) {
   sb_puts(&b, "");
   pr(&b, t, 0, nm);
   return b.s;
+}
+
+/* type_str with a redefined type's internal name, T#n: the key of a copy
+   made at that type, which another definition of T must not share. */
+const char *type_key(Type *t) {
+  ST->type_keys = true;
+  const char *s = type_str(t);
+  ST->type_keys = false;
+  return s;
 }
 
 const char *type_str(Type *t) {
@@ -370,9 +388,20 @@ static _Noreturn void mismatch(Type *a, Type *b) {
   Names nm = {0};
   char *oa = tstr(ST->outer_exp, &nm), *ob = tstr(ST->outer_act, &nm);
   char *sa = tstr(a, &nm), *sb = tstr(b, &nm);
+  const char *why = "";
+  if (strcmp(sa, sb) == 0) { /* two definitions of one type's name: by their internal names */
+    Names km = {0};
+    ST->type_keys = true;
+    char *ka = tstr(ST->outer_exp, &km), *kb = tstr(ST->outer_act, &km), *ksa = tstr(a, &km), *ksb = tstr(b, &km);
+    ST->type_keys = false;
+    if (strcmp(ksa, ksb) != 0) {
+      oa = ka, ob = kb, sa = ksa, sb = ksb;
+      why = "\n  (T#n is the nth definition of a type T)";
+    }
+  }
   if (strcmp(sa, oa) == 0 && strcmp(sb, ob) == 0)
-    cerror(ST->uline, ST->ucol, "type mismatch: expected `%s`, found `%s`", sa, sb);
-  cerror(ST->uline, ST->ucol, "type mismatch: expected `%s`, found `%s`\n  (cannot match `%s` with `%s`)", oa, ob, sa, sb);
+    cerror(ST->uline, ST->ucol, "type mismatch: expected `%s`, found `%s`%s", sa, sb, why);
+  cerror(ST->uline, ST->ucol, "type mismatch: expected `%s`, found `%s`\n  (cannot match `%s` with `%s`)%s", oa, ob, sa, sb, why);
 }
 
 static _Noreturn void escape_error(void) {
@@ -782,8 +811,18 @@ static void register_datas(Module *m) {
       cerror(d->line, d->col, "type `%s` is defined in the prelude and cannot be redefined", d->name);
     for (int j = 0; j < m->nstructs; j++)
       if (m->structs[j]->name == d->name) cerror(d->line, d->col, "type `%s` is already defined", d->name);
-    VPUSH(CS->tydefs, ((TyDef){d->name, d->np, d->nc}));
+    /* A redefinition is another type, as in GHCi: the old one's values,
+       instances and functions keep theirs. */
+    int gen = 1; /* T#2 is T's second definition */
+    size_t len = strlen(d->name);
+    for (int k = 0; ti >= 0 && k < CS->tydefs.n; k++) {
+      const char *n = CS->tydefs.a[k].name;
+      gen += n == d->name || (!strncmp(n, d->name, len) && n[len] == '#');
+    }
+    const char *name = ti >= 0 ? intern(xsprintf("%s#%d", d->name, gen)) : d->name;
+    VPUSH(CS->tydefs, ((TyDef){name, d->np, d->nc}));
     map_put(&ST->tmap, d->name, CS->tydefs.n - 1);
+    if (name != d->name) map_put(&ST->tmap, name, CS->tydefs.n - 1);
   }
   for (int i = 0; i < m->nd; i++) {
     DataDecl *d = m->datas[i];
@@ -794,7 +833,7 @@ static void register_datas(Module *m) {
       VPUSH(tv.names, d->params[j]);
       VPUSH(tv.types, gvar(0));
     }
-    Type *res = tcon(d->name, d->np, tv.types.a);
+    Type *res = tcon(CS->tydefs.a[map_get(&ST->tmap, d->name)].name, d->np, tv.types.a);
     VEC(FieldSeen) seen = {0};
     for (int c = 0; c < d->nc; c++) {
       ConDecl *cd = &d->cons[c];
@@ -1517,7 +1556,7 @@ static void default_receivers(Group *g, Type **mono, Type **sch) {
     int ti = map_get(&ST->tmap, tn);
     Type **vs = xmalloc((size_t)CS->tydefs.a[ti].arity * sizeof *vs + 1);
     for (int k = 0; k < CS->tydefs.a[ti].arity; k++) vs[k] = newvar();
-    unify(p0, tcon(tn, CS->tydefs.a[ti].arity, vs), b->line, b->col);
+    unify(p0, tcon(CS->tydefs.a[ti].name, CS->tydefs.a[ti].arity, vs), b->line, b->col);
   }
 }
 
@@ -2535,6 +2574,7 @@ static const char *head_tycon(InstDecl *in, Strs *vars) {
     tc = intern(buf);
     break;
   }
+  case TE_VAR: cerror(h->line, h->col, "an instance is for a type constructor, as `%s Int` or `%s (Maybe a)`; not for a type variable `%s`", in->cls, in->cls, h->name);
   default: cerror(h->line, h->col, "instances for function types are not supported");
   }
   int ti = map_get(&ST->tmap, tc);
@@ -2549,7 +2589,7 @@ static const char *head_tycon(InstDecl *in, Strs *vars) {
       if (vars->a[j] == a->name) cerror(a->line, a->col, "type variable `%s` appears twice in the instance head", a->name);
     VPUSH(*vars, a->name);
   }
-  return tc;
+  return CS->tydefs.a[ti].name; /* a redefined type's internal name */
 }
 
 static void register_instances(Module *m, Binds *extra, int *first) {
@@ -2560,7 +2600,7 @@ static void register_instances(Module *m, Binds *extra, int *first) {
     if (cls < 0) cerror(in->line, in->col, "unknown class `%s`", in->cls);
     Strs vars = {0};
     const char *tc = head_tycon(in, &vars);
-    if (find_inst(cls, tc)) cerror(in->line, in->col, "duplicate instance `%s %s`", in->cls, tc);
+    if (find_inst(cls, tc)) cerror(in->line, in->col, "duplicate instance `%s %.*s`", in->cls, (int)strcspn(tc, "#"), tc);
     Type **vs = xmalloc((size_t)vars.n * sizeof *vs + 1);
     for (int i = 0; i < vars.n; i++) vs[i] = gvar(0);
     Sig *cx = in->ctx;

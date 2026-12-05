@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Each `tests/run`, `tests/lib` and `examples` program also runs interpreted with `FK_SKIP=lift,fuse,ho,reuse` (mode `plain`), against the same expected output. Four miscompilations fixed below changed only the optimized output.
+
 - `make demo` plays `examples/demo.txt` through funk-live to the default audio output: signal graphs, then a set of Tidal slots on SuperDirt's synths, then live changes to the slots. It uses synths only, so it needs no Dirt-Samples. The test `hosts/demo` runs it on the virtual clock.
 
 - `funk_defined(f, name)` in `libfunk.h`: whether the last `funk_eval` or `funk_load_file` bound a top-level name. Both hosts use it to find a new `pat`, `sig`, `dirt` or `controls`, instead of scanning the input's text for a line that starts with the name. The scan missed `(pat, sig) = ...`, and in funk-live it matched an expression such as `pat |+ n 1`.
@@ -21,6 +23,48 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A `let` or `where` value whose evaluation can act no longer generalizes, as in ML's value restriction. `let a = newArray 2 nullPtr` gave `a :: Array (Ptr a)`, so one array could be written at `Ptr Int` and read at `Ptr Float`, or written at `Float` and read at `Int`. Such a binding with a polymorphic signature is an error.
 
 ### Fixed
+
+- A plugin state load straight after a host's `reset` keeps its clip in the next save. The evaluator cleared the saved clip up to 50 ms after the reset, so it could clear the loaded one instead.
+
+- In the plugin's clip mode, `once` plays in one clip only. The clip clock restarts at 0 for each clip, so a `once` never reached its end time, and each later clip played every earlier one again.
+
+- A freed StablePtr whose slot a new one took is an error, "not a live StablePtr", instead of reaching the new value. Each slot now counts its frees in the pointer. A callback that checks its session no longer reads another session, which another thread may be freeing.
+
+- Kernels are rebuilt when a header they include changes, as foreign imports already were. The cache keyed only on source and compiler.
+
+- An import list may name more than 63 names. Names after the 63rd were dropped, and not checked for existence.
+
+- A decimal character escape above 255 is an error at any length. `'\4294967361'` overflowed to `'A'`.
+
+- A thread other than funk's that writes funk's stack during a collection ends the process with a message. The collector read the page and its copy without synchronisation, so the write could corrupt both.
+
+- The plugin frees its slot tables when an instance ends. They were the thread's, and leaked when it exited.
+
+- Messages:
+  - two rigid variables of one name print as `b` and `b1`, not both `b`;
+  - `instance K a` says an instance needs a type constructor, not "function types";
+  - an `Array` at the prompt shows as `<value> :: Array Int`, not `<function>`;
+  - `n :: Int` at the prompt is an expression, as in GHCi, not a signature without a binding.
+
+- A REPL declaration whose value fails as it installs, such as `x = 2; y = head []`, leaves no names. Each name in it replaced the earlier definition, so `x` was "undefined (its definition failed)" until defined again. `:l` of such a file is undone the same way.
+
+- A redefined data type is a new type, as in GHCi. Types were identified by name, so the new `T` used the old `T`'s instances: a derived `==` returned `False` for equal values, and redefining a type that derived anything failed with "duplicate instance". Old functions and values keep the old type. When both appear in one error, the later one prints as `T#2`.
+
+- `funk_interrupt` stops a `waitEvent` that waits for an event, so `funk_free` no longer hangs on it. The interrupt only set a flag, which a thread blocked in the wait never read.
+
+- `setCycle` and `nudgeAll` reject values the host clock cannot hold: NaN, infinities, more than 1e9 cycles, or a nudge of more than an hour. `nudgeAll 1.0e15` failed every window after it, and each failure reverted every slot's pattern, so all slots fell silent. `setCycle 1.0e12` overflowed the clock's int64 ticks. Both arrive over OSC as well as in code.
+
+- Compiled code could overwrite a matched constructor cell in a guard or `where` value, then fall through to the next clause, which read the overwritten cell. `f (P a b) | chk (P b a) = ...; f q = q` returned `P 2 1` for `P 1 2`. A matched cell is now reusable only in a clause's body, or in its `where` values when it has no guard.
+
+- Specialization on a function argument evaluated the argument at each use rather than once at the call. `map (mk 5) xs`, where `mk` prints, printed once per element, and once nothing was mapped it printed nothing; a failing argument was skipped. Outside a lambda the argument must now be a value: a literal, variable, constructor, lambda, or partial application.
+
+- Specialization and lambda lifting forced a `let` or `where` thunk that a lambda or local function captured, at the call rather than at its use. `f d xs = map (\x -> x + w) xs where w = div 100 d` failed on `f 0 []`. Neither pass now takes a captured binding that `resolve` would make a thunk. The type-specialized copies of the libraries keep their lifts and specializations; only some generic, dictionary-passing copies lose them.
+
+- A plugin clip whose length is not a sum of powers of 2, such as 0.1 or 1.2 beats, could hang the audio thread. The loop over a block's passes recomputed the pass from the position, and rounding returned it to the pass that had just ended. A project file could supply such a length, and a host time signature with a denominator other than a power of 2 could produce one. Clips are now at least 1/64 beat long, and a saved clip with unsorted events is rejected.
+
+- A runtime error after a `funk_call` nested in a host function ended the host's process. The nested call cleared the error jump of the outer `funk_eval`, so the error reached `exit`. The jump is restored. A call that compiles is refused there, since it could move the tables the running code uses.
+
+- Two sessions of one process compiling the same foreign imports or kernels at once shared temporary file names, which held only the process id, so most of their loads failed. Each compile now has its own names.
 
 - A compile that failed while adding to one of the compiler's vectors left a slot counted but unwritten, when it failed in the added value itself, such as an allocation over `FK_COMPILE_LIMIT`. `VPUSH` incremented the count and evaluated the value unsequenced; GCC incremented first, so on Linux the input's rollback then freed the unwritten slot and crashed. The value is now evaluated first.
 

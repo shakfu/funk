@@ -5,6 +5,7 @@
 #define _DEFAULT_SOURCE /* random, srandom */
 #include "stream.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -75,6 +76,10 @@ void *funk_stream_expired(void) {
   return NULL;
 }
 
+void funk_stream_expire_firsts(void) {
+  for (long i = 0; i < nfirsts; i++) firsts[i].until = -INFINITY;
+}
+
 void *funk_stream_set_global(void *stable) {
   void *old = global;
   global = stable;
@@ -85,7 +90,18 @@ void *funk_stream_global(void) { return global; }
 
 static _Thread_local double nudge;
 double funk_stream_nudge(void) { return nudge; }
-void funk_stream_set_nudge(double seconds) { nudge = seconds; }
+void funk_stream_set_nudge(double seconds) { if (fabs(seconds) <= 3600) nudge = seconds; } /* stream.fk's bound */
+
+void funk_stream_reset(void) {
+  for (long i = 0; i < nslots; i++) free(slots[i].id);
+  for (long i = 0; i < nstates; i++) free(states[i].id);
+  free(slots), free(states), free(firsts);
+  slots = states = NULL;
+  firsts = NULL;
+  nslots = capslots = nstates = capstates = nfirsts = capfirsts = 0;
+  global = NULL;
+  nudge = 0;
+}
 
 long funk_stream_random(void) {
   static int seeded;

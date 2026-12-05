@@ -58,7 +58,9 @@ Needed by every host, whatever follows.
 
    - **`funk build --shared`**, a library with its own private runtime. Deferred: `funk emit-c --kernels` covers a compiled synth inside an interpreting host ([audio.md](audio.md), D) without a second runtime. A full runtime per library needs an entry point that starts its thread, 64 GiB of address space and a 4 GiB stack each, and an overflow's recovery extended to compiled programs (item 2).
 
-6. **Interrupts.** Done, 2026-10-28: `funk_interrupt`; test `embed/interrupt`. Needed for a host's Stop; not in the first list.
+6. **Interrupts.** Done, 2026-10-28: `funk_interrupt`; test `embed/interrupt`. Needed for a host's Stop; not in the first list. Since 2026-12-05 it also wakes a `waitEvent` that waits for an event, so `funk_free` cannot hang on one.
+
+   A function given to `funk_provide` may call `funk_call` while funk code calls it; the calls that compile fail there with a message (test `embed/nested`). A nested `funk_call`'s error returns to its own caller, not past the outer one's frames.
 
 ## Phase 1: instances in one runtime
 
@@ -165,7 +167,7 @@ Each passes `make test`.
 
    - `fk_stop` clears the slot, then waits for both counts to reach 0 before it frees. The slot's id stays reserved (`ending`) meanwhile.
 
-   - A `StablePtr` carries its id's generation in bits 49 to 63, so an ended session's pointer finds no session. The generation wraps after 32768 sessions in one slot.
+   - A `StablePtr` carries its id's generation in bits 49 to 63, so an ended session's pointer finds no session. The generation wraps after 32768 sessions in one slot. Bits 24 to 39 hold its slot's generation, since 2026-12-05, so a freed pointer does not reach the slot's next value; bits 0 to 23 the index, up to 16.7M live pointers a session.
 
    An epoch scheme or hazard pointers would avoid the wait. The wait covers only an event's argument copy, so a count is enough. A reference count inside the session would need the session alive to be counted.
 

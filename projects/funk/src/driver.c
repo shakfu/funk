@@ -30,6 +30,8 @@ typedef struct {
   Exports prepare_none;
   int funk_call_checked, funk_call_checked_n; /* type_str allocates: check a global once */
   int bound_from, bound_to; /* globals the last funk_eval or funk_load_file bound */
+  Chunk *installing; /* undone if installing it fails at run time, with fixities to installing_fix */
+  int installing_fix;
 } DriverState;
 static const DriverState driver_init = {.funk_call_checked = -1};
 #define ST ((DriverState *)fk_here()->cc[CC_DRIVER])
@@ -88,6 +90,17 @@ static bool on_thread(funk *f, const char *fn) {
 }
 #define ON_THREAD(f, fail) \
   if (!on_thread(f, __func__)) return fail
+
+/* A compile while funk code runs, from a function given to funk_provide,
+   would change the tables that code is using: only funk_call may nest. */
+static bool idle(funk *f, const char *fn) {
+  if (!on_thread(f, fn)) return false;
+  if (!fk_error_jmp) return true;
+  fk_message_rt(f->rt, "funk: ", "%s: called while funk code runs; only funk_call may be", fn);
+  return false;
+}
+#define ON_IDLE(f, fail) \
+  if (!idle(f, __func__)) return fail
 
 static bool init(void);
 
@@ -480,23 +493,42 @@ static char *cgen_caught(Chunk *all, int n, const char **err) {
 }
 
 bool funk_check_file(funk *f, const char *path) {
-  ON_THREAD(f, false);
+  ON_IDLE(f, false);
   Chunk c;
   return compile_file(path, &c, NULL);
 }
 
-/* Runtime errors in fn return here, after fk_error reports them. */
-#define CATCH_RUNTIME(failed)    \
-  jmp_buf rt;                    \
-  fk_error_jmp = &rt;            \
-  if (setjmp(rt)) {              \
-    fk_error_jmp = NULL;         \
-    fk_recover();                \
-    failed;                      \
+/* Runtime errors in fn return here, after fk_error reports them. The
+   jump of a funk_call nested in a host function is restored after it. */
+#define CATCH_RUNTIME(failed)              \
+  jmp_buf rt, *outer_jmp = fk_error_jmp; \
+  fk_error_jmp = &rt;                      \
+  if (setjmp(rt)) {                        \
+    fk_error_jmp = outer_jmp;              \
+    fk_recover();                          \
+    failed;                                \
   }
 
+/* A declaration input whose values fail as they install leaves no names:
+   the earlier definitions they would shadow stay. */
+static void install(Chunk *c, int fix) {
+  ST->installing = c;
+  ST->installing_fix = fix;
+  interp_install(c);
+  ST->installing = NULL;
+}
+
+static void install_failed(void) {
+  if (!ST->installing) return;
+  chunk_undo(&ST->installing->mark);
+  if (ST->installing_fix >= 0) undo_to(ST->installing_fix);
+  interp_truncate(CS->globals.n);
+  ST->installing = NULL;
+  ST->bound_from = ST->bound_to = 0;
+}
+
 bool funk_run_file(funk *f, const char *path) {
-  ON_THREAD(f, false);
+  ON_IDLE(f, false);
   atomic_store(&fk_interrupt, 0);
   Chunk c;
   if (!compile_program(path, &c)) return false;
@@ -504,13 +536,13 @@ bool funk_run_file(funk *f, const char *path) {
   install_prelude();
   install_modules();
   interp_install(&c);
-  fk_error_jmp = NULL;
+  fk_error_jmp = outer_jmp;
   fflush(stdout);
   return true;
 }
 
 char *funk_emit_c(funk *f, const char *path) {
-  ON_THREAD(f, NULL);
+  ON_IDLE(f, NULL);
   Chunk c;
   if (!compile_program(path, &c)) return NULL;
   int n = ST->mod_chunks.n + 2;
@@ -527,7 +559,7 @@ static int by_line(const void *a, const void *b) {
 }
 
 char *funk_opt_report(funk *f, const char *path) {
-  ON_THREAD(f, NULL);
+  ON_IDLE(f, NULL);
   CS->opt_report = true;
   CS->opt_notes.n = 0;
   char *c = funk_emit_c(f, path);
@@ -542,7 +574,7 @@ char *funk_opt_report(funk *f, const char *path) {
 }
 
 char *funk_emit_kernels(funk *f, const char *path) {
-  ON_THREAD(f, NULL);
+  ON_IDLE(f, NULL);
   Chunk c;
   if (!compile_file(path, &c, NULL)) return NULL;
   int n = ST->mod_chunks.n + 2;
@@ -557,7 +589,7 @@ char *funk_emit_kernels(funk *f, const char *path) {
 }
 
 char *funk_compile_kernels(funk *f, const char *path) {
-  ON_THREAD(f, NULL);
+  ON_IDLE(f, NULL);
   Chunk c;
   if (!compile_file(path, &c, NULL)) return NULL;
   int n = ST->mod_chunks.n + 2;
@@ -573,7 +605,7 @@ char *funk_compile_kernels(funk *f, const char *path) {
 }
 
 char *funk_emit_glue(funk *f, const char *path) {
-  ON_THREAD(f, NULL);
+  ON_IDLE(f, NULL);
   Chunk c;
   if (!compile_file(path, &c, NULL)) return NULL;
   VEC(ForeignDecl *) fs = {0};
@@ -623,26 +655,26 @@ int funk_build(funk *f, const char *path, const char *exe, const char *opt) {
 }
 
 bool funk_load_file(funk *f, const char *path) {
-  ON_THREAD(f, false);
+  ON_IDLE(f, false);
   atomic_store(&fk_interrupt, 0);
   ST->bound_from = ST->bound_to = 0;
   Chunk c;
   int mark = undo_mark(); /* fixities installed by the parser */
   const char *file = CS->cur_file;
   bool ok = false;
-  CATCH_RUNTIME(CS->cur_file = file; return false);
+  CATCH_RUNTIME(install_failed(); CS->cur_file = file; return false);
   install_prelude();
   int first = -1; /* after its imports' globals */
   if (compile_file(path, &c, &first)) {
     install_modules();
-    interp_install(&c);
+    install(&c, -1); /* the parser's fixities: its imports' are earlier in the log, and stay */
     adopt_imports();
     ok = true;
     ST->bound_from = first, ST->bound_to = CS->globals.n;
   } else {
     undo_to(mark);
   }
-  fk_error_jmp = NULL;
+  fk_error_jmp = outer_jmp;
   CS->cur_file = file;
   return ok;
 }
@@ -654,7 +686,7 @@ bool funk_defined(funk *f, const char *name) {
 }
 
 /* A value shown with its Show instance. Without one, shown structurally;
-   a function shows as `<function> :: type`. */
+   a function shows as `<function> :: type`, and an Array as `<value> :: type`. */
 static char *show_result(Bind *it) {
   Bind *b = NEW(Bind);
   b->name = intern("$shown");
@@ -676,8 +708,10 @@ static char *show_result(Bind *it) {
     return fk_cstring(interp_global(b->gidx), NULL);
   }
   V v = interp_global(it->gidx);
-  if (FK_ISPTR(v) && FK_HDR(v)->kind != K_CON && FK_HDR(v)->kind != K_FLOAT)
-    return plain(xsprintf("<function> :: %s", type_str(CS->globals.a[it->gidx].type)));
+  const char *type = type_str(CS->globals.a[it->gidx].type);
+  int kind = FK_ISPTR(v) ? FK_HDR(v)->kind : K_CON;
+  if (kind == K_CLOSURE || kind == K_PAP) return plain(xsprintf("<function> :: %s", type));
+  if (kind == K_PTR) return plain(xsprintf("<value> :: %s", type)); /* an Array or Ring: Ptr has Show */
   return fk_show_cstr(v);
 }
 
@@ -709,14 +743,14 @@ static Bind *apply_unit(Bind *it) {
 
 bool funk_eval(funk *f, const char *src, const char *name, char **shown) {
   *shown = NULL;
-  ON_THREAD(f, false);
+  ON_IDLE(f, false);
   atomic_store(&fk_interrupt, 0);
   size_t len = strlen(src);
   const char *file = CS->cur_file;
   *shown = NULL;
   CS->cur_file = name;
   ST->bound_from = ST->bound_to = 0;
-  CATCH_RUNTIME(CS->cur_file = file; return false);
+  CATCH_RUNTIME(install_failed(); CS->cur_file = file; return false);
   install_prelude();
   bool ok = false;
   int decl = is_decl_caught(src, len);
@@ -746,7 +780,7 @@ bool funk_eval(funk *f, const char *src, const char *name, char **shown) {
     bool compiled = m && compile_chunk(m, &c);
     CS->interactive = false;
     if (compiled) {
-      interp_install(&c);
+      install(&c, mark);
       ok = true;
       ST->bound_from = first, ST->bound_to = CS->globals.n;
     } else {
@@ -778,13 +812,13 @@ bool funk_eval(funk *f, const char *src, const char *name, char **shown) {
       if (ok && interp_global(b->gidx) != fk_unit) *shown = show_result(b);
     }
   }
-  fk_error_jmp = NULL;
+  fk_error_jmp = outer_jmp;
   CS->cur_file = file;
   return ok;
 }
 
 char *funk_type_of(funk *f, const char *src, const char *name) {
-  ON_THREAD(f, NULL);
+  ON_IDLE(f, NULL);
   const char *file = CS->cur_file;
   CS->cur_file = name;
   Expr *e = parse_expr_caught(src, strlen(src));
@@ -830,12 +864,12 @@ bool funk_call(funk *f, const char *name, int n, const long *args, long *result)
     }
     ST->funk_call_checked = g, ST->funk_call_checked_n = n;
   }
-  atomic_store(&fk_interrupt, 0);
+  if (!fk_error_jmp) atomic_store(&fk_interrupt, 0); /* nested: the outer call's interrupt stands */
   CATCH_RUNTIME(return false);
   install_prelude();
   V a[8];
   for (int i = 0; i < n; i++) a[i] = FK_MKINT(args[i]);
   *result = FK_INT(fk_apply(interp_global(g), n, a));
-  fk_error_jmp = NULL;
+  fk_error_jmp = outer_jmp;
   return true;
 }

@@ -1,0 +1,3 @@
+-- expect: character escape out of range
+-- 4294967361 wraps to 65, 'A', in 32 bits
+main = print '\4294967361'

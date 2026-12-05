@@ -1,6 +1,6 @@
 # Pattern slots
 
-Tidal's slots and their commands, R1 and R2 in [tidal-comparison.md](tidal-comparison.md): `d1 $ s "bd*2"` and `p "name" $ ...` replace what one slot plays, the host plays every slot at once, and `hush`, `mute`, `solo`, `once` and the rest act on them. `lib/stream.fk` follows Tidal 1.10.3's `Stream/UI.hs`, `Stream/Process.hs` (`updatePattern`, `playStack`, `setPreviousPatternOrSilence`), `Stream/Listen.hs` and `Boot.hs`. funk-live has them; the plugin does not yet.
+Tidal's slots and their commands, R1 and R2 in [tidal-comparison.md](tidal-comparison.md): `d1 $ s "bd*2"` and `p "name" $ ...` replace what one slot plays, the host plays every slot at once, and `hush`, `mute`, `solo`, `once` and the rest act on them. `lib/stream.fk` follows Tidal 1.10.3's `Stream/UI.hs`, `Stream/Process.hs` (`updatePattern`, `playStack`, `setPreviousPatternOrSilence`), `Stream/Listen.hs` and `Boot.hs`. funk-live and the plugin have them.
 
 ## Semantics
 
@@ -42,9 +42,9 @@ As Boot.hs's and its clock's (tidal-link `Clock.hs`), from Tidal's default of 0.
 
 - `setbpm`, OSC `/setcps` and `/setbpm` set the tempo from the next window. Every tempo is clamped to Link's 20 to 999 bpm.
 
-- `setCycle c` starts cycle `c` at the next window; `resetCycles` is `setCycle 0`.
+- `setCycle c` starts cycle `c` at the next window; `resetCycles` is `setCycle 0`. `c` beyond 1e9 cycles, or not finite, is a runtime error: the clock counts int64 ticks.
 
-- `nudgeAll n` shifts the slots, not the patterns played once, by `n / cps` cycles, as Tidal's `doTick` does: seconds over cycles a second, so its delay changes with the tempo.
+- `nudgeAll n` shifts the slots, not the patterns played once, by `n / cps` cycles, as Tidal's `doTick` does: seconds over cycles a second, so its delay changes with the tempo. A nudge beyond an hour, or not finite, is a runtime error: taken, it failed every later window.
 
 - `getcps`, `getbpm` and `getnow` return `Float`s; Tidal's return `Rational`s. `getnow` is the cycle now, as Tidal's `getCycleTime`.
 
@@ -78,7 +78,7 @@ As Boot.hs's and `Transition.hs`'s: `xfade`, `xfadeIn`, `histpan`, `wait`, `wait
 
 The slots are a C table of `StablePtr`s to `PlayState`s, by ID (`projects/funkgraph/stream.c`), with the patterns played once and `streamAll`'s function. Commands replace a slot's `StablePtr` and free the old one. Each window, `slots`, compiled once at start-up, reads the table through `playStack`. The imports are linked in as glue (each host's `glue.fk`), so no C compiler runs.
 
-Each session's thread has its own table, so each plugin instance has its own slots. A host gives the clock and its controls: `funk_stream_now`, the six tempo functions and three for controls (`stream.h`).
+Each session's thread has its own table, so each plugin instance has its own slots; the plugin frees it with `funk_stream_reset` as the instance ends. In the plugin's clip mode, a change renders one cycle of every slot into the clip, and a pattern played once plays in that clip only: the clip's clock restarts at 0, so the host ends them with `funk_stream_expire_firsts`. A host gives the clock and its controls: `funk_stream_now`, the six tempo functions and three for controls (`stream.h`).
 
 `setF`'s patterns are `StablePtr`s too: stream.c keeps them by name, and the host's controls hold them as their own kind, so an OSC `/ctrl` replaces one in place.
 

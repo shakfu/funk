@@ -172,6 +172,13 @@ static V run(Lambda *L, V self, V *args) {
   }
 }
 
+void interp_truncate(int n) {
+  if ((size_t)n >= ST->ngvals) return;
+  memset(ST->gvals + n, 0, (ST->ngvals - (size_t)n) * sizeof(V)); /* neither defined nor kept alive */
+  ST->ngvals = (size_t)n;
+  if (ST->interp_install_nexports > CS->ffi_exports.n) ST->interp_install_nexports = CS->ffi_exports.n;
+}
+
 void interp_install(Chunk *c) {
   if (CS->ffi_exports.n > ST->interp_install_nexports) {
     ST->interp_install_nexports = CS->ffi_exports.n;

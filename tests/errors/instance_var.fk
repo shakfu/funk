@@ -1,0 +1,6 @@
+-- expect: an instance is for a type constructor, as `K Int` or `K (Maybe a)`; not for a type variable `a`
+class K a where
+  k :: a -> Int
+instance K a where
+  k _ = 1
+main = print 0

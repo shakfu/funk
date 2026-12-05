@@ -311,35 +311,36 @@ static void import_list(Q *q, ImportInfo *in) {
   for (int k = 0; in->im->everything && ex && k < ex->n; k++)
     if (!ex->a[k].parent) VPUSH(every, ((ListItem){.name = ex->a[k].name, .all = ex->a[k].ns != NS_VALUE, .line = in->im->line, .col = in->im->col}));
   ListItems *items = in->im->everything ? &every : &in->im->items;
+  VEC(Unq) us = {0};
   for (int i = 0; ex && i < items->n; i++) {
     ListItem *it = &items->a[i];
-    Unq us[64];
-    int nu = 0;
+    us.n = 0;
     const char *x = it->name;
     if (!isupper((unsigned char)x[0])) {
       need_export(in, NS_VALUE, x, it->line, it->col);
-      us[nu++] = (Unq){x, NULL, NS_VALUE, in};
+      VPUSH(us, ((Unq){x, NULL, NS_VALUE, in}));
     } else {
       int ns = exported(ex, NS_TYPE, x) ? NS_TYPE : NS_CLASS;
       need_export(in, ns, x, it->line, it->col);
-      us[nu++] = (Unq){x, NULL, ns, in};
+      VPUSH(us, ((Unq){x, NULL, ns, in}));
       int sub = ns == NS_TYPE ? NS_CON : NS_VALUE;
-      for (int k = 0; k < ex->n && nu < 64; k++)
-        if (it->all && ex->a[k].parent == x && ex->a[k].ns == sub) us[nu++] = (Unq){ex->a[k].name, NULL, sub, in};
-      for (int j = 0; j < it->nsubs && nu < 64; j++) {
+      for (int k = 0; k < ex->n; k++)
+        if (it->all && ex->a[k].parent == x && ex->a[k].ns == sub) VPUSH(us, ((Unq){ex->a[k].name, NULL, sub, in}));
+      for (int j = 0; j < it->nsubs; j++) {
         Export *e = exported(ex, sub, it->subs[j]);
         if (!e || e->parent != x) cerror(it->line, it->col, "module `%s` does not export %s`%s` of `%s`", in->im->path, sub == NS_CON ? "constructor " : "method ", it->subs[j], x);
-        us[nu++] = (Unq){it->subs[j], NULL, sub, in};
+        VPUSH(us, ((Unq){it->subs[j], NULL, sub, in}));
       }
     }
-    for (int k = 0; k < nu; k++) {
-      Unq *prev = unqualified(q, us[k].ns, us[k].name);
+    for (int k = 0; k < us.n; k++) {
+      Unq *prev = unqualified(q, us.a[k].ns, us.a[k].name);
       if (prev && prev->from != in)
-        cerror(it->line, it->col, "%s`%s` is imported from both `%s` and `%s`", ns_word[us[k].ns], us[k].name, prev->from->im->path, in->im->path);
-      us[k].target = with_prefix(in->prefix, us[k].name);
-      if (!prev) VPUSH(q->unq, us[k]);
+        cerror(it->line, it->col, "%s`%s` is imported from both `%s` and `%s`", ns_word[us.a[k].ns], us.a[k].name, prev->from->im->path, in->im->path);
+      us.a[k].target = with_prefix(in->prefix, us.a[k].name);
+      if (!prev) VPUSH(q->unq, us.a[k]);
     }
   }
+  xfree(us.a);
   xfree(every.a);
 }
 

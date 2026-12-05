@@ -255,6 +255,13 @@ static const char *cache_dir(const char **path) {
 #define UNSAFE_CACHE "cannot use %s for compiled C: it must be a directory you own that others cannot write"
 
 /* Deletes cache entries unused for 30 days; a hit refreshes its mtime. */
+/* A name for one compile's temporary files: two sessions of one process,
+   such as two plugin instances, compiling one hash must not share them. */
+static const char *tmp_id(void) {
+  static _Atomic unsigned tmp_seq; /* per process: sessions share the cache */
+  return xsprintf("%d.%u", (int)getpid(), atomic_fetch_add(&tmp_seq, 1));
+}
+
 static void prune(const char *dir) {
   fk_ffi_enter(); /* stat writes into this frame (realtime.md, the stack snapshot) */
   DIR *d = opendir(dir);
@@ -455,11 +462,11 @@ void ffi_load(ForeignDecl **fs, int n) {
     utimes(so, NULL);
   } else {
     prune(dir);
-    /* per process: two compiling one hash would truncate each other's source.
+    /* per compile: two compiling one hash would truncate each other's source.
        The .c stays, as the depfile names it. */
-    int pid = (int)getpid();
-    char *c = xsprintf("%s/%016llx.%d.c", dir, (unsigned long long)h, pid), *tmp = xsprintf("%s.%d", so, pid),
-         *dep = xsprintf("%s.%d.d", so, pid);
+    const char *id = tmp_id();
+    char *c = xsprintf("%s/%016llx.%s.c", dir, (unsigned long long)h, id), *tmp = xsprintf("%s.%s", so, id),
+         *dep = xsprintf("%s.%s.d", so, id);
     FILE *f = fopen(c, "w");
     if (!f) fk_error("cannot write %s", c);
     fputs(src, f);
@@ -520,13 +527,15 @@ char *ffi_compile_kernels(const char *src, const char **err) {
     return NULL;
   }
   char *so = xsprintf("%s/k%016llx.so", dir, (unsigned long long)h);
-  if (access(so, R_OK) == 0) {
+  if (access(so, R_OK) == 0 && !headers_newer(so)) {
     utimes(so, NULL);
     return so;
   }
   prune(dir);
-  int pid = (int)getpid();
-  char *c = xsprintf("%s/k%016llx.%d.c", dir, (unsigned long long)h, pid), *tmp = xsprintf("%s.%d", so, pid), *log = xsprintf("%s.%d.err", so, pid);
+  const char *id = tmp_id();
+  /* The .c stays on success, as the depfile names it. */
+  char *c = xsprintf("%s/k%016llx.%s.c", dir, (unsigned long long)h, id), *tmp = xsprintf("%s.%s", so, id), *log = xsprintf("%s.%s.err", so, id),
+       *dep = xsprintf("%s.%s.d", so, id);
   FILE *out = fopen(c, "w");
   if (!out) {
     *err = xsprintf("cannot write %s", c);
@@ -539,12 +548,12 @@ char *ffi_compile_kernels(const char *src, const char **err) {
 #ifndef __APPLE__
                          "-Wl,-z,defs", /* as macOS: a missing C function fails here, not at dlopen */
 #endif
-                         "-o", tmp, c};
+                         "-o", tmp, c, "-MD", "-MF", dep};
   for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; i++) VPUSH(argv, (char *)fixed[i]);
   push_link_words(&argv, src);
   int status = spawn_wait_err(&argv, log);
   char *result = NULL;
-  if (status == 0 && rename(tmp, so) == 0) {
+  if (status == 0 && rename(dep, xsprintf("%s.d", so)) == 0 && rename(tmp, so) == 0) {
     result = so;
   } else if (status == -1) {
     *err = xsprintf("kernels need a C compiler, and %s did not run; set $CC", cc);
@@ -561,7 +570,8 @@ char *ffi_compile_kernels(const char *src, const char **err) {
     if (in) fclose(in);
     *err = msg.s;
   }
-  unlink(c);
+  if (!result) unlink(c);
+  unlink(dep);
   unlink(tmp);
   unlink(log);
   return result;

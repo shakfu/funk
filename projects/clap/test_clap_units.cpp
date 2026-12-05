@@ -4,6 +4,7 @@
 #include "simulator.hpp"
 #include "timeline.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -318,6 +319,42 @@ void testBlockStats()
 	check(s.blocks == 3 && s.half == 2 && s.over == 1 && s.maxNs == 1500 && s.budgetNs == 1000, "block counts");
 }
 
+// A length that is not a sum of powers of 2. render advanced by (floor(s / len) + 1) * len,
+// which rounding returned to s itself at block 403, so the audio thread never returned.
+void testClipOddLength()
+{
+	Clip c;
+	c.events = {Ev(0., 0x90, 60, 100)};
+	c.length = 0.1;
+	ClipPlayer player;
+	long ons = 0;
+	const uint32_t frames = 256;
+	const int blocks = 2000;
+	for (int b = 0; b < blocks; ++b) {
+		BlockTime t{b * frames * k120At48k, k120At48k, frames};
+		player.render(&c, true, t, [&](uint32_t, const uint8_t* data, uint8_t) { ons += data[0] == 0x90; });
+	}
+	const long passes = (long)std::ceil(blocks * frames * k120At48k / 0.1);
+	check(std::labs(ons - passes) <= 1, "a 0.1-beat clip plays once a pass: " + std::to_string(ons) + " of " + std::to_string(passes));
+
+	std::string data;
+	Clip tiny;
+	tiny.events = {Ev(0., 0x90, 60, 100)};
+	tiny.length = 1e-5;
+	WriteClip(data, tiny);
+	size_t pos = 0;
+	Clip back;
+	check(!ReadClip(data, pos, back), "a clip shorter than kMinClipBeats is rejected");
+	data.clear();
+	Clip unsorted;
+	unsorted.events = {Ev(1., 0x90, 60, 100), Ev(0., 0x80, 60, 0)};
+	unsorted.length = 4.;
+	WriteClip(data, unsorted);
+	pos = 0;
+	check(!ReadClip(data, pos, back), "a clip with unsorted events is rejected");
+	check(MakeClip({Ev(0., 0x90, 60, 100)}, 1e-6).length == kMinClipBeats, "a tiny bar is kMinClipBeats long");
+}
+
 int main()
 {
 	testSimScript();
@@ -331,6 +368,7 @@ int main()
 	testMakeClip();
 	testClipRoundTrip();
 	testClipPlayback();
+	testClipOddLength();
 	testLivePlayback();
 	printf("%d failure(s)\n", gFailures);
 	return gFailures ? 1 : 0;

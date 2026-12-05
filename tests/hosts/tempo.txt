@@ -36,3 +36,7 @@ getcps
 :osc /resetCycles
 :osc /nudgeAll 0.25d
 :wait 2100
+:osc /nudgeAll 100000.0d
+:osc /setCycle 1000000000000.0
+nudgeAll (0.0/0.0)
+:wait 2100

@@ -288,7 +288,10 @@ private:
 			{
 				std::unique_lock<std::mutex> lock(s.mutex_);
 				s.cv_.wait(lock, [&s] { return s.quit_ || !s.jobs_.empty(); });
-				if (s.jobs_.empty()) return 0;
+				if (s.jobs_.empty()) {
+					funk_stream_reset(); // this thread's, which ends with the session
+					return 0;
+				}
 				task = std::move(s.jobs_.front());
 				s.jobs_.pop_front();
 			}
@@ -533,6 +536,8 @@ public:
 				if ((once || pat) && !query("stepOnce", a, a + kWindowMs, from, &last, out)) break;
 				if (slotsClip && !query("slots", a, a + kWindowMs, from, &last, out)) break;
 			}
+			// The clock restarts at each clip, so `once` patterns would never expire.
+			if (slotsClip) s.call([] { funk_stream_expire_firsts(); }, &out, false);
 			// Live, the evaluation returns once these are sent, as other languages' do.
 			double t;
 			while (live_ && !midi_clock_cancelled() && !pending_.empty() && pending_.top().ms <= last && nextWake(&t)) {

@@ -422,15 +422,7 @@ typedef struct {
   int line, col;
 } InstDef;
 
-/* Dictionaries, selectors: bindings built after inference. */
-typedef struct { Group *groups; int ng; Bind **raw; int nraw; } Chunk;
-typedef VEC(ForeignDecl *) Foreigns;
-typedef VEC(Bind *) Binds;
-
-void compiler_init(void);
-/* A chunk's passes, in order (pipeline.c); false after a compile error, with the chunk undone. */
-bool compile_chunk(Module *m, Chunk *out);
-/* check.c's part of it. What a chunk adds to the session, to undo on an error. */
+/* What a chunk adds to the session, to undo on an error (check.c). */
 typedef struct {
   int undo, globals, condefs, tydefs, classes, insts, cstructs;
   uint64_t num_bit, float_bit, string_bit;
@@ -438,6 +430,16 @@ typedef struct {
 } ChunkMark;
 ChunkMark chunk_mark(void);
 void chunk_undo(const ChunkMark *k);
+
+/* Dictionaries, selectors: bindings built after inference. mark: the session
+   before the chunk, to undo it if installing it fails. */
+typedef struct { Group *groups; int ng; Bind **raw; int nraw; ChunkMark mark; } Chunk;
+typedef VEC(ForeignDecl *) Foreigns;
+typedef VEC(Bind *) Binds;
+
+void compiler_init(void);
+/* A chunk's passes, in order (pipeline.c); false after a compile error, with the chunk undone. */
+bool compile_chunk(Module *m, Chunk *out);
 /* Declarations registered and inferred: the groups in evaluation order.
    raw gets generated bindings that are not inferred; first_inst, the chunk's first instance. */
 Group *check_chunk(Module *m, Binds *raw, int *first_inst, int *ng);
@@ -449,6 +451,7 @@ void global_alias(const char *name, int gidx);
 void pin_globals(Expr *e, int limit);
 Type *repr(Type *t);
 const char *type_str(Type *t);
+const char *type_key(Type *t); /* type_str, a redefined type by its internal name */
 bool type_acts(Type *t); /* an arrow of t is `->>` */
 int preds_of(Type *scheme, Pred **out);
 InstDef *find_inst(int cls, const char *tycon);
@@ -472,6 +475,9 @@ bool case_covers(Expr *e, bool otherwise_true); /* exhaustive, guards included; 
 /* --------------------------------------------------------------- backends */
 
 void resolve_top(Bind *b);
+/* Would resolve make b, of group g, a thunk, forced at its first use? kind(env, name):
+   0 not a local, 1 a local, 2 a local thunk. */
+bool resolve_thunk(Group *g, Bind *b, int (*kind)(void *env, const char *name), void *env);
 const char *prim_cname(int i);
 /* prims.def's kind. May the call e of primitive p fail? With e NULL, may some call?
    prim_cheap: no effect, constant time, and total but for prim_fails's literal cases. */
@@ -479,6 +485,7 @@ bool prim_fails(int p, Expr *e);
 bool prim_cheap(int p);
 
 void interp_install(Chunk *c);
+void interp_truncate(int n); /* globals from n on are gone: a chunk was undone after installing */
 V interp_global(int gidx);
 
 char *cgen_program(Chunk *chunks, int nchunks);

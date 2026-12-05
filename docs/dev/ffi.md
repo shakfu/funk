@@ -109,7 +109,7 @@ libremidi reports incoming MIDI messages through callbacks, and calls back on th
 
 - **A C function pointer per callback type.** The glue emits one trampoline per callback type. The context pointer names a funk closure held in a root table, so the collector keeps it alive while C holds it. That is Haskell's `StablePtr`.
 
-- **No funk code on a foreign thread.** The allocator and the collector are single-threaded. The trampoline therefore copies the message into a C queue and returns, without entering funk. funk runs the queue: `waitEvent ()` blocks for the next event and runs its closure, and `pollEvent ()` does not block.
+- **No funk code on a foreign thread.** The allocator and the collector are single-threaded. The trampoline therefore copies the message into a C queue and returns, without entering funk. funk runs the queue: `waitEvent ()` blocks for the next event and runs its closure, and `pollEvent ()` does not block. C on another thread must not write to funk's stack: during a collection, such a write ends the process with a message, since the collector reads the stack's pages without a lock.
 
 A callback on the funk thread, such as a port listing, can call funk directly. A funk runtime error there must not `longjmp` across C frames, which is undefined behaviour; the trampoline stops it, and the error is raised again when the foreign call returns.
 
@@ -157,7 +157,7 @@ Done 2026-10-26, as designed above, with these differences and details:
 
 - **The interpreter's glue** is `rt.h`, embedded in `funk`, followed by the wrappers. It is built with `$CC -O2 -shared -fPIC -fvisibility=hidden`, plus `-undefined dynamic_lookup` on macOS for functions a host exports rather than giving to `funk_provide`, and links the program's `foreign library` names and `-lm`. The runtime functions it calls are pointers that funk sets after loading it ([embedding.md](embedding.md), phase 0 item 5). The glue compiled in 87 ms warm, against 1.0 s on a cold first start of the compiler. With the library cached, a whole run of a small program took 18 ms. A host can link the glue in instead, and run no compiler: `funk emit-c --glue` and `funk_glue` ([plugin.md](plugin.md#linked-glue)).
 
-- **The cache** is `$XDG_CACHE_HOME/funk/ffi`, or `~/.cache/funk/ffi`, named by a hash of the glue text, the `$CC` words, the libraries and the command-line `-I`, `-L` and `-l`. A library is written to a temporary name and renamed, so concurrent runs do not read half a file. A hit refreshes the library's mtime, and each compile deletes entries older than 30 days. `make test` points the cache at its temporary directory.
+- **The cache** is `$XDG_CACHE_HOME/funk/ffi`, or `~/.cache/funk/ffi`, named by a hash of the glue text, the `$CC` words, the libraries and the command-line `-I`, `-L` and `-l`. A library is written to a temporary name, unique to the process and the compile, and renamed, so concurrent runs and sessions do not read half a file. The compiler lists the headers it read (`-MD`); one newer than the library rebuilds it. Kernels from `funk_compile_kernels` are cached the same way. A hit refreshes the library's mtime, and each compile deletes entries older than 30 days. `make test` points the cache at its temporary directory.
 
 - **A compile failure** prints the compiler's messages and the glue's path. In the REPL, the chunk's imports are then undefined, and the session continues.
 
@@ -218,7 +218,7 @@ The parts:
 
 - **`CStringLen`** stands for two C parameters, a `const char *` and a `size_t`, in a callback's type, and arrives in funk as a `String`. A queued trampoline copies the bytes; a `String` argument (`const char *`) is copied up to its NUL.
 
-- **`StablePtr`:** an index into a root table, so the closure stays alive and in place while C holds it; `freeStablePtr` releases it, and using a freed one is a runtime error. `FunPtr` and `StablePtr` pass to C as pointers, as in Haskell. Also added: `newCString`, and `CBool`, which converts as C does (non-zero is 1), not with wrapping as Haskell's `CBool`, since a C `bool` holding 2 is undefined behaviour.
+- **`StablePtr`:** an index into a root table, so the closure stays alive and in place while C holds it; `freeStablePtr` releases it, and using a freed one is a runtime error, also after a new one takes its slot. `FunPtr` and `StablePtr` pass to C as pointers, as in Haskell. Also added: `newCString`, and `CBool`, which converts as C does (non-zero is 1), not with wrapping as Haskell's `CBool`, since a C `bool` holding 2 is undefined behaviour.
 
 - **Type safety** stops at the context pointer, as in Haskell: `castPtrToStablePtr` trusts that the closure has the trampoline's type, and C function pointer types are not compared, so a trampoline whose `Ptr` arguments differ from the C pointer types is called through a different, ABI-identical type.
 

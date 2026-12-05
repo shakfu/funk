@@ -119,7 +119,10 @@ static void free_locals(Expr *e, Nm *inner, Nm *locals, Lift *lifts, Fv *fv) {
       for (int i = 0; i < l->nfv; i++) add_fv(fv, l->fv[i], l->fvt[i]);
       return;
     }
-    if (el_in(locals, e->name)) add_fv(fv, e->name, e->ty);
+    if (el_in(locals, e->name)) {
+      add_fv(fv, e->name, e->ty);
+      fv->lazy |= el_lazy(locals, e->name);
+    }
     return;
   }
   case E_APP:
@@ -177,7 +180,7 @@ static Lift *lift_group(Group *g, Expr **rest, int nrest, Nm *locals, Lift *lift
     for (int k = 0; k < g->n; k++) inner = el_nm(inner, g->b[k]->name);
     free_locals(g->b[i]->e, inner, locals, lifts, &fv);
   }
-  if (fv.names.n > 8) return lifts;
+  if (fv.names.n > 8 || fv.lazy) return lifts; /* a lifted call passes its free variables, forcing a thunk early */
   Nm *bound = binders_group(g, NULL);
   for (int k = 0; k < nrest; k++)
     if (rest[k]) bound = binders(rest[k], bound);
@@ -257,7 +260,7 @@ static void lift_wgs(Rhs *r, Nm **locals, Lift **lifts, const char *owner) {
       i--;
       continue;
     }
-    for (int j = 0; j < r->wg[i].n; j++) *locals = el_nm(*locals, r->wg[i].b[j]->name);
+    *locals = el_group_nm(*locals, &r->wg[i]);
     for (int j = 0; j < r->wg[i].n; j++) lift_expr(r->wg[i].b[j]->e, *locals, *lifts, owner);
   }
 }
@@ -285,7 +288,7 @@ static void lift_expr(Expr *e, Nm *locals, Lift *lifts, const char *owner) {
       lift_expr(e, locals, lifts, owner);
       return;
     }
-    for (int i = 0; i < e->g.n; i++) locals = el_nm(locals, e->g.b[i]->name);
+    locals = el_group_nm(locals, &e->g);
     for (int i = 0; i < e->g.n; i++) lift_expr(e->g.b[i]->e, locals, lifts, owner);
     lift_expr(e->body, locals, lifts, owner);
     return;

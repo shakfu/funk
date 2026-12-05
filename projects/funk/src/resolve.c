@@ -24,10 +24,14 @@ typedef struct Scope {
   struct Scope *next;
 } Scope;
 
+typedef VEC(struct { Bind *b; char v; }) Memo; /* v: 1 checking, 2 eager, 3 not */
+
 /* resolve.c's state, one per session (embedding.md, phase 2) */
 typedef struct {
   int lam_counter;
-  VEC(struct { Bind *b; char v; }) eager_fn_memo; /* v: 1 checking, 2 eager, 3 not */
+  Memo eager_fn_memo;
+  Memo early_memo; /* resolve_thunk's, before later passes change bodies */
+  bool early;
 } ResolveState;
 static const ResolveState resolve_init = {0};
 #define ST ((ResolveState *)fk_here()->cc[CC_RESOLVE])
@@ -58,7 +62,18 @@ static FreeSrc capture(Fn *f, Fn *owner, int slot) {
 static void expr(Expr *e, Fn *f, Scope *sc);
 static void lambda(Lambda *L, Fn *parent, Scope *sc);
 
-static bool eager(Expr *e, Scope *sc);
+/* A name's kind where e is checked: not a local, a local, or a local thunk. */
+enum { LK_GLOBAL, LK_LOCAL, LK_THUNK };
+typedef int (*LocalKind)(void *env, const char *name);
+static bool eager_in(Expr *e, LocalKind kind, void *env);
+
+static int scope_kind(void *env, const char *name) {
+  for (Scope *s = env; s; s = s->next)
+    if (s->name == name) return s->lazy ? LK_THUNK : LK_LOCAL;
+  return LK_GLOBAL;
+}
+
+static bool eager(Expr *e, Scope *sc) { return eager_in(e, scope_kind, sc); }
 
 /* A full call of global g is eager when g's body is, under its parameters,
    which are values: `max` at Int. Recursion, direct or not, might not
@@ -67,15 +82,17 @@ static bool eager(Expr *e, Scope *sc);
 static bool eager_fn(int g) {
   Bind *b = CS->globals.a[g].bind;
   if (!b || b->e->k != E_LAM) return false;
-  while (ST->eager_fn_memo.n <= g) VPUSH(ST->eager_fn_memo, ((__typeof__(*ST->eager_fn_memo.a)){NULL, 0}));
-  if (ST->eager_fn_memo.a[g].b == b && ST->eager_fn_memo.a[g].v) return ST->eager_fn_memo.a[g].v == 2;
-  ST->eager_fn_memo.a[g].b = b;
-  ST->eager_fn_memo.a[g].v = 1;
+  Memo *memo = ST->early ? &ST->early_memo : &ST->eager_fn_memo;
+  while (memo->n <= g) VPUSH(*memo, ((__typeof__(*memo->a)){NULL, 0}));
+  if (memo->a[g].b == b && memo->a[g].v) return memo->a[g].v == 2;
+  memo->a[g].b = b;
+  memo->a[g].v = 1;
   Lambda *L = b->e->lam;
   Scope *sc = NULL; /* parameters are values; a call of one is unknown */
   for (int i = 0; i < L->n; i++) sc = push(sc, L->params[i], NULL, i, NULL, false);
   bool ok = eager(L->body, sc);
-  ST->eager_fn_memo.a[g].v = ok ? 2 : 3;
+  memo = ST->early ? &ST->early_memo : &ST->eager_fn_memo; /* eager may have grown it */
+  memo->a[g].v = ok ? 2 : 3;
   return ok;
 }
 
@@ -84,22 +101,18 @@ static bool eager_fn(int g) {
    lambdas, variables already evaluated, total primitives, full calls of
    global functions whose bodies are such expressions (eager_fn), and `if`
    over them. */
-static bool eager(Expr *e, Scope *sc) {
+static bool eager_in(Expr *e, LocalKind kind, void *env) {
   switch (e->k) {
   case E_LAM: case E_CON: case E_INT: case E_FLOAT: case E_CHAR: case E_STR: return true;
-  case E_VAR:
-    for (Scope *s = sc; s; s = s->next)
-      if (s->name == e->name) return !s->lazy; /* forcing a thunk may fail */
-    return true; /* a global: evaluated before anything that uses it */
-  case E_ANN: return eager(e->body, sc);
-  case E_IF: return eager(e->cond, sc) && eager(e->then_, sc) && eager(e->else_, sc);
+  case E_VAR: return kind(env, e->name) != LK_THUNK; /* forcing a thunk may fail; a global is evaluated before its users */
+  case E_ANN: return eager_in(e->body, kind, env);
+  case E_IF: return eager_in(e->cond, kind, env) && eager_in(e->then_, kind, env) && eager_in(e->else_, kind, env);
   case E_APP: {
     for (int i = 0; i < e->n; i++)
-      if (!eager(e->args[i], sc)) return false;
+      if (!eager_in(e->args[i], kind, env)) return false;
     if (e->fn->k == E_CON) return e->n <= fk_cons[e->fn->idx].arity;
     if (e->fn->k != E_VAR) return false;
-    for (Scope *s = sc; s; s = s->next)
-      if (s->name == e->fn->name) return false; /* a local function */
+    if (kind(env, e->fn->name) != LK_GLOBAL) return false; /* a local function */
     int g = global_lookup(e->fn->name);
     int p = g >= 0 ? CS->globals.a[g].prim : -1;
     if (p < 0) return g >= 0 && CS->globals.a[g].bind && CS->globals.a[g].bind->e->k == E_LAM &&
@@ -111,11 +124,23 @@ static bool eager(Expr *e, Scope *sc) {
   }
 }
 
+/* Called by the passes before resolve, on bodies those passes still change: its memo is
+   cleared each call, so an answer for an earlier form does not reach resolve's. */
+bool resolve_thunk(Group *g, Bind *b, int (*kind)(void *env, const char *name), void *env) {
+  if (g->rec || b->acts) return false;
+  if (kind == scope_kind) return !eager_in(b->e, kind, env);
+  ST->early = true;
+  ST->early_memo.n = 0;
+  bool lazy = !eager_in(b->e, kind, env);
+  ST->early = false;
+  return lazy;
+}
+
 static Scope *group(Group *g, Fn *f, Scope *sc) {
   for (int i = 0; i < g->n; i++) {
     Bind *b = g->b[i];
     b->slot = f->nslots++;
-    if (!g->rec && !eager(b->e, sc) && !b->acts) { /* an effectful binding runs where it is bound */
+    if (resolve_thunk(g, b, scope_kind, sc)) { /* an effectful binding runs where it is bound */
       Lambda *L = NEW(Lambda);
       L->body = b->e;
       L->line = b->line;

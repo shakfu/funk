@@ -273,6 +273,7 @@ bool compile_chunk(Module *m, Chunk *out) {
   out->ng = ng;
   out->raw = raw.a;
   out->nraw = raw.n;
+  out->mark = mark;
   for (int i = 0; i < m->nlibs; i++) {
     bool seen = false;
     for (int j = 0; j < CS->ffi_libs.n; j++) seen |= !strcmp(CS->ffi_libs.a[j], m->libs[i]);

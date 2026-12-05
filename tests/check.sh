@@ -6,6 +6,8 @@
 #   check.sh run FILE MODE [FLAGS]  FILE's output, with stdin from FILE.stdin if present,
 #                                   must equal FILE.expected. MODE is one of
 #                                   interp, compiled: the backend
+#                                   plain: interp with FK_SKIP=lift,fuse,ho,reuse, so the passes
+#                                     after inference cannot change the output
 #                                   stress-interp, stress-compiled: the same under FUNK_GCSTRESS=1
 #                                   tsan-compiled: stress-compiled, built with -fsanitize=thread;
 #                                     any ThreadSanitizer report fails
@@ -72,6 +74,7 @@ run)
     # loaded glue reaches the runtime through pointers, not symbols (ffi.c, GLUE_NAMES)
     for so in "$tmp"/cache/funk/ffi/*.so; do [ -f "$so" ] && nm -u "$so" | grep 'fk_'; done >"$tmp/syms"
     [ -s "$tmp/syms" ] && fail "foreign-import glue imports runtime symbols" "$tmp/syms" ;;
+  plain) FK_SKIP=lift,fuse,ho,reuse "$FUNK" run "$f" "$@" <"$in" >"$tmp/out" 2>&1 ;;
   stress-interp) FUNK_GCSTRESS=1 "$FUNK" run "$f" "$@" <"$in" >"$tmp/out" 2>&1 ;;
   compiled) build "$@" && "$tmp/exe" <"$in" >"$tmp/out" 2>&1 ;;
   stress-compiled) build "$@" && FUNK_GCSTRESS=1 "$tmp/exe" <"$in" >"$tmp/out" 2>&1 ;;

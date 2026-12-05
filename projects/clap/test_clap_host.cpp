@@ -649,6 +649,12 @@ void CheckClip(const clap_plugin_t* plugin, std::map<std::string, std::string>& 
 		check(ev.list.size() == 2 && Is(ev.list[0], kBeatFrames, 0x90, 67), "mute 1 leaves d2: " + reply + Describe(ev));
 		Eval("unmuteAll ()");
 		Eval("hush ()");
+		if (cases.count("slot_once")) { // each clip plays only the newest
+			reply = Eval(cases["slot_once"]);
+			check(reply.find("clip: 2 events") != std::string::npos, "once becomes a clip: " + reply);
+			reply = Eval(cases["slot_once"]);
+			check(reply.find("clip: 2 events") != std::string::npos, "an earlier once has expired: " + reply);
+		}
 	} else {
 		printf("SKIP: slots (no [slot], [slot2] and [slot_mute] cases)\n");
 	}
@@ -797,6 +803,12 @@ void CheckState(const clap_plugin_t* plugin, std::map<std::string, std::string>&
 		std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	check(stopped.size() < saved.size(), "a host's reset clears the saved clip");
 	check(LoadState(plugin, saved), "state load after a reset");
+	// A load straight after a reset keeps its clip once the evaluator wakes.
+	plugin->reset(plugin);
+	check(LoadState(plugin, saved), "state load straight after a reset");
+	std::this_thread::sleep_for(std::chrono::milliseconds(200));
+	std::string kept;
+	check(SaveState(plugin, kept) && kept == saved, "a load straight after a reset keeps its clip");
 }
 
 void CheckLive(const clap_plugin_t* plugin, std::map<std::string, std::string>& cases)

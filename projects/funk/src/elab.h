@@ -7,10 +7,10 @@
 
 typedef struct { Type *from, *to; } TS;
 
-typedef struct Nm { const char *name; struct Nm *next; } Nm;
+typedef struct Nm { const char *name; struct Nm *next; bool lazy; /* a thunk: passing it forces it */ } Nm;
 
 /* Local variables of a call site that an argument uses, in order. */
-typedef struct { VEC(const char *) names; VEC(Type *) types; } Fv;
+typedef struct { VEC(const char *) names; VEC(Type *) types; bool lazy; /* one is a thunk */ } Fv;
 
 /* Versions: a function and its parameters' modes, 2 bits each. */
 typedef struct { Bind *f; uint32_t key; int res; Bind *copy; } Ver;
@@ -48,6 +48,8 @@ void el_subst_types(Expr *e);
 Nm *el_nm(Nm *s, const char *name);
 bool el_in(Nm *s, const char *name);
 Nm *el_pat_nm(Pat *p, Nm *s);
+Nm *el_group_nm(Nm *s, Group *g); /* g's names, each marked if resolve will make it a thunk */
+bool el_lazy(Nm *s, const char *name);
 int el_fv_index(Fv *fv, const char *name);
 /* reuse.c */
 void reuse_free(void); /* reuse_cells' Own nodes */

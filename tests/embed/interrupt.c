@@ -1,5 +1,6 @@
 /* funk_interrupt (libfunk.h) from another thread stops an endless loop, a
-   tail-recursive one and one that grows the stack; the session goes on. */
+   tail-recursive one, one that grows the stack and a wait for an event that
+   never comes; the session goes on. */
 #define _DEFAULT_SOURCE
 #include <pthread.h>
 #include <stdio.h>
@@ -28,7 +29,9 @@ static int run(funk *f, void *arg) {
   (void)arg;
   eval(f, "let loop n = loop (n + 1) in loop 0");
   eval(f, "let grow n = 1 + grow (mod (n + 1) 1000) in grow 0");
+  eval(f, "waitEvent ()");
   eval(f, "sum [1 .. 100]"); /* the interrupt comes while it waits: cleared by the next call */
+  eval(f, "pollEvent ()"); /* its wake-up for waitEvent is not an event */
   eval(f, "1 + 1");
   return 0;
 }

@@ -42,7 +42,7 @@ For example, `map`'s and `filter`'s list parameters are consuming, and `foldl`'s
 
 - **Copies.** For a call `f ... e ...` where `e` is fresh at a consuming parameter `k`, the call goes to `f@reuse{k}`, a copy of `f` marked to reuse that parameter's cells. Inside the copy, the recursive call passes `rest`, which belongs to the same fresh spine, so it stays in the copy.
 
-- **Reuse.** In the copy, on a path that matched cons cell `C` of parameter `k`, the first allocation of a cons cell in tail position takes `C`'s memory instead of allocating. The matched fields are already in locals by then. In TRMC loops, that allocation is the output cell: `map` writes `f x` into `C`'s head, and `filter` keeps `C` on the path that keeps `x`.
+- **Reuse.** In the copy, on a path that matched cons cell `C` of parameter `k`, the first allocation of a cons cell in tail position takes `C`'s memory instead of allocating. The matched fields are already in locals by then. On a guarded alternative, the cell is free only in the body whose guard held: a guard that fails falls through to an alternative that may still read it. In TRMC loops, that allocation is the output cell: `map` writes `f x` into `C`'s head, and `filter` keeps `C` on the path that keeps `x`.
 
 - **No freeing.** A cell that is not reused (`filter` skipping an element, `foldl` consuming its list) is left to the collector, which keeps allocation in address order.
 

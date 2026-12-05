@@ -1,0 +1,28 @@
+-- Specialization on a function argument and lambda lifting keep evaluation
+-- order. A copy evaluates its argument at each use, so only a value may be
+-- substituted; a lifted or copied function takes captured variables as
+-- parameters, so a where thunk must not be one, or passing it forces it.
+mk :: Int ->> (Int -> Int)
+mk k = putStrLn "mk" >> (\x -> x + k)
+
+-- a where value the lambda captures, never forced when the list is empty
+scaled :: Int -> [Int] -> [Int]
+scaled d xs = map (\x -> x + w) xs
+  where w = div 100 d
+
+-- a local function that reads a where value on one branch only
+firstOr :: Int -> Int
+firstOr d = h 1
+  where w = div 100 d
+        h y = if y > 0 then y else w
+
+-- an argument that fails is evaluated once, before the call
+flag :: Int -> Bool
+flag n = if n == 0 then error "flag" else True
+
+main = do
+  print (map (mk 5) [1, 2, 3]) -- mk once
+  print (map (mk 5) ([] :: [Int])) -- mk once, though nothing is mapped
+  print (scaled 0 [], scaled 5 [1])
+  print (firstOr 0)
+  print (map (if flag 0 then (+ 1) else (+ 2)) ([] :: [Int]))

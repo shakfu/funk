@@ -741,6 +741,7 @@ double funk_stream_cps(void) { return cps; }
 void funk_stream_set_cps(double c) { if (c > 0) retempo(win, clamp_cps(c)); }
 double funk_stream_cycle_now(void) { return ((double)origin_tick + (double)(now_us() - origin_us) * CYCLE_TICKS / (double)cs) / CYCLE_TICKS; }
 void funk_stream_set_cycle(double c) { /* Tidal's setCycle: cycle c starts at the next window */
+  if (!(fabs(c) <= 1e9)) return; /* stream.fk's bound: c * CYCLE_TICKS must fit int64 */
   origin_us = win;
   origin_tick = llround(c * CYCLE_TICKS);
 }

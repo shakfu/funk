@@ -1920,7 +1920,16 @@ bool is_decl_text(const char *src, size_t len) {
   return decl;
 }
 
+/* `pi :: Float` alone: an expression with its type, as in GHCi; a signature would lack its binding. */
+static bool annotated_var(Token *t, int n) {
+  if (t[0].k != T_VARID || n < 2 || t[1].k != T_DCOLON) return false;
+  for (int i = 1; i < n; i++)
+    if (t[i].k == T_EQ || (t[i].bol && t[i].col <= t[0].col)) return false;
+  return true;
+}
+
 static bool decl_tokens(Token *t, int n) {
+  if (annotated_var(t, n)) return false;
   if (t[0].k == T_DATA || t[0].k == T_CLASS || t[0].k == T_INSTANCE || t[0].k == T_INFIXL || t[0].k == T_INFIXR || t[0].k == T_INFIX || (n > 1 && foreign_start(t)) || sig_start(&(P){t, n, 0, false}))
     return true;
   int depth = 0;

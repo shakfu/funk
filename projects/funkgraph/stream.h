@@ -29,6 +29,10 @@ long funk_stream_firsts(void);
 void *funk_stream_first_at(long i);
 void *funk_stream_expired(void);
 
+/* Every pattern played once is over: a clip host's, whose clock restarts
+   at each clip, calls it after rendering one. */
+void funk_stream_expire_firsts(void);
+
 /* streamAll's function: sets it, returning the old one or NULL; or reads
    it. */
 void *funk_stream_set_global(void *stable);
@@ -59,5 +63,9 @@ long funk_stream_ncontrols(void);
 
 /* 0 to 8192, for once's cycle (Stream/UI.hs, streamOnce). */
 long funk_stream_random(void);
+
+/* Frees this thread's tables, before its session ends; the StablePtrs in
+   them end with the session. */
+void funk_stream_reset(void);
 
 #endif

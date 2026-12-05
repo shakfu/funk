@@ -111,7 +111,7 @@ Subtyping is excluded. Hindley-Milner inference with subtyping loses principal t
 
 - **Deriving is required.** `A == B` on `data T = A | B` without `deriving (Eq)` is a type error. A derived instance requires the class for every type parameter.
 
-- **REPL output.** A result with a `Show` instance prints through it. Otherwise the REPL prints the structure, or `<function> :: type`.
+- **REPL output.** A result with a `Show` instance prints through it. Otherwise the REPL prints the structure, `<function> :: type`, or, for an `Array` or `Ring`, `<value> :: type`.
 
 - **Ord has only `compare`.** `<`, `<=`, `>`, `>=`, `min` and `max` are prelude functions over it.
 

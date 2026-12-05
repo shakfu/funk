@@ -1,0 +1,8 @@
+-- expect: type mismatch: expected `b`, found `b1`
+-- two signatures each with a `b`: the inner is numbered
+f :: b -> Int
+f x = 0
+  where
+    g :: b -> b
+    g y = x
+main = print (f 1)

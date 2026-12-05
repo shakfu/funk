@@ -1,0 +1,39 @@
+-- A cell matched by an alternative is dead only once its body runs. A guard
+-- or where value that took it, before a failed guard fell through, changed
+-- what the next alternative matched.
+data P = P Int Int deriving Show
+
+chk :: P -> Bool
+chk (P a b) = a > 100
+
+big :: [Int] -> Bool
+big ys = case ys of
+  [] -> False
+  (y : _) -> y > 100
+
+-- the guard's P b a may take the matched P a b
+viaGuard :: P -> P
+viaGuard (P a b) | chk (P b a) = P a a
+viaGuard q = q
+
+-- so may the where value the guard reads
+viaWhere :: P -> P
+viaWhere (P a b) | chk r = r
+  where r = P b a
+viaWhere q = q
+
+-- and a cons in a guard, over a list the next alternative maps
+viaCons :: [Int] -> [Int]
+viaCons (x : rest) | big [x] = x : viaCons rest
+viaCons xs = map (+ 1) xs
+
+-- no guard: nothing falls through, so the where value may take the cell
+swap :: P -> P
+swap (P a b) = r
+  where r = P b a
+
+main = do
+  print (viaGuard (P 1 2))
+  print (viaWhere (P 1 2))
+  print (viaCons (map (* 2) [1, 2, 3]))
+  print (swap (P 1 2))

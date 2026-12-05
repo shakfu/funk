@@ -747,6 +747,15 @@ static void scrut_bind(CG *c, Pat *p, TV sv, Lambda *K) {
   else for (int j = 0; p->k == P_CON && j < p->n; j++) pat_bind(c, p->args[j], xsprintf("%s.f%d", sv.s, j), tuple_rep(K, j));
 }
 
+static void push_dead(CG *c, const char **dead, const char ***same, const int *con, int n) {
+  for (int k = 0; k < n && c->nreuse < 8; k++) {
+    c->reuse[c->nreuse] = dead[k];
+    c->reuse_same[c->nreuse] = same[k];
+    c->reuse_con[c->nreuse++] = con[k];
+    c->reused = true;
+  }
+}
+
 static TV cg_case(CG *c, Expr *e, bool tail) {
   TV *sv = xmalloc((size_t)e->ns * sizeof *sv + 1);
   Lambda **tk = xcalloc((size_t)e->ns + 1, sizeof *tk); /* scrutinee i: a call returning its tuple as a struct */
@@ -776,16 +785,19 @@ static TV cg_case(CG *c, Expr *e, bool tail) {
     Alt *alt = e->alts[a];
     int next = c->label++;
     pool_restore(c, saved);
-    for (int i = 0; i < alt->np; i++) /* a cell matched from an own scrutinee is dead: its fields are in locals */
-      if (e->scruts[i]->own && !tk[i] && alt->pats[i]->k == P_CON && alt->pats[i]->n > 0 && c->nreuse < 8) {
+    /* A cell matched from an own scrutinee is dead once a body runs: its fields are in
+       locals. Not before: a failed guard falls through to alternatives that read it. */
+    const char *dead[8], **dsame[8];
+    int dcon[8], ndead = 0;
+    for (int i = 0; i < alt->np; i++)
+      if (e->scruts[i]->own && !tk[i] && alt->pats[i]->k == P_CON && alt->pats[i]->n > 0 && ndead < 8) {
         Pat *p = alt->pats[i];
         const char **same = xcalloc((size_t)p->n, sizeof *same);
         for (int j = 0; j < p->n && j < 32; j++) /* the field word a rebuild from p's variable would store */
           if (p->args[j]->k == P_VAR) same[j] = field_word(p->con, j, tv(xsprintf("l%d", p->args[j]->slot), c->slot[p->args[j]->slot]));
-        c->reuse[c->nreuse] = sv[i].s;
-        c->reuse_same[c->nreuse] = same;
-        c->reuse_con[c->nreuse++] = p->con;
-        c->reused = true;
+        dead[ndead] = sv[i].s;
+        dsame[ndead] = same;
+        dcon[ndead++] = p->con;
       }
     SB cond = {0};
     sb_puts(&cond, "");
@@ -794,6 +806,8 @@ static TV cg_case(CG *c, Expr *e, bool tail) {
     sb_puts(c->out, "  {\n");
     for (int i = 0; i < alt->np; i++) scrut_bind(c, alt->pats[i], sv[i], tk[i]);
     Rhs *rh = &alt->rhs;
+    bool guarded_alt = rh->ng != 1 || rh->guards[0]; /* else nothing falls through: where groups may take them */
+    if (!guarded_alt) push_dead(c, dead, dsame, dcon, ndead);
     for (int i = 0; i < rh->nwg; i++) cg_group(c, &rh->wg[i]);
     bool total = false;
     for (int i = 0; i < rh->ng && !total; i++) {
@@ -803,6 +817,8 @@ static TV cg_case(CG *c, Expr *e, bool tail) {
         total = true;
         sb_puts(c->out, "  {\n");
       }
+      Pool guarded = pool_save(c); /* what the next guard may use, if this one fails */
+      if (guarded_alt) push_dead(c, dead, dsame, dcon, ndead);
       if (tail) {
         cg_tail(c, rh->bodies[i]);
       } else {
@@ -810,6 +826,7 @@ static TV cg_case(CG *c, Expr *e, bool tail) {
         sb_printf(c->out, "  %s = %s; goto L%d;\n", r, v, done);
         jumps = true;
       }
+      pool_restore(c, guarded);
       sb_puts(c->out, "  }\n");
     }
     sb_puts(c->out, "  }\n");

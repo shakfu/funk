@@ -68,6 +68,10 @@ A REPL or host input (`funk_eval`) generalizes its values too, as GHCi's prompt 
 
 A redefinition in a later input does not change code defined before it, as in GHCi. A copy made after the redefinition, of an overloaded function or a value, renames each global its source names to the definition that was current when the source was compiled. Copies found by name (`f@Int`, `map@{...}`, `f@own0`) are reused only when they were made from the current definition.
 
+An input whose values fail as they install, such as `x = 2; y = head []`, is undone whole: its names keep their earlier definitions. Installing them one by one would leave `x` replaced by a definition whose input failed.
+
+A redefined data type is a new type, as in GHCi: the new `T` has none of the old one's instances, and old functions keep the old type. Internally the nth definition is `T#n`; messages print `T`, or `T#n` when two definitions of `T` meet in one error.
+
 A top-level function generalizes, as in Haskell, float and string literals included. Until 2026-11-09 its open literals became `Float` or `String` first, for unboxed code; specialization gives that already: all 25 benchmarks emit the same C without the rule ([tidal-comparison.md](tidal-comparison.md) L4).
 
 ## Equality and ordering at runtime

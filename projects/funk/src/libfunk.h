@@ -129,7 +129,8 @@ bool funk_defined(funk *f, const char *name);
 /* From any thread: f's running funk_run_file, funk_load_file, funk_eval or
    funk_call stops with the runtime error "interrupted". Interpreted code
    checks at each call, so a loop stops; a long primitive, such as sorting,
-   finishes first. A call that starts afterwards clears it. */
+   finishes first, and waitEvent wakes for it. A call that starts afterwards
+   clears it. */
 void funk_interrupt(funk *f);
 
 /* Send what funk writes to out instead of stdout and stderr: stream 1 is
@@ -141,7 +142,9 @@ void funk_output(funk *f, void (*out)(void *ctx, int stream, const char *s, size
 /* Call the global name, the newest definition of it, with n Int
    arguments (1 to 8); its type must be Int -> ... -> Int, with `->` or
    `->>` arrows. Unlike funk_eval, it compiles nothing, so a host may call
-   it at a fixed rate for as long as it runs. */
+   it at a fixed rate for as long as it runs. It is the one call a function
+   given to funk_provide may make while funk code calls it; the calls that
+   compile fail there. */
 bool funk_call(funk *f, const char *name, int n, const long *args, long *result);
 
 /* The type of the expression src, named name in messages; the caller

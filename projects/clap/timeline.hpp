@@ -20,6 +20,9 @@ struct MidiEvent {
 	uint8_t size;
 };
 
+// The shortest clip: render's passes per block are bounded by the block's beats over it.
+constexpr double kMinClipBeats = 1. / 64.;
+
 struct Clip {
 	std::vector<MidiEvent> events; // sorted by beat
 	double length = 0.;            // beats, past the last event
@@ -83,15 +86,17 @@ public:
 		if (clip != last_ || !playing || jumped) notes_.releaseAll(0, emit);
 		last_ = clip;
 		expected_ = t.end();
-		if (!playing || !clip || clip->events.empty() || clip->length <= 0.) {
+		if (!playing || !clip || clip->events.empty() || !(clip->length >= kMinClipBeats)) {
 			expected_ = NAN;
 			return;
 		}
 		const double len = clip->length, end = t.end();
-		// One segment per pass of the clip within the block.
-		for (double s = t.beat; s < end;) {
-			const double cycle = std::floor(s / len), pos = s - cycle * len;
+		// One segment per pass of the clip within the block. The pass is counted, not
+		// recomputed from s: floor(s / len) can round back to the pass that just ended.
+		for (double s = t.beat, cycle = std::floor(t.beat / len); s < end; cycle += 1.) {
+			const double pos = s - cycle * len;
 			const double segEnd = std::fmin(end, (cycle + 1.) * len);
+			if (segEnd <= s) continue; // a pass that rounding left empty
 			const double posEnd = pos + (segEnd - s);
 			for (const MidiEvent& e : clip->events) {
 				// Half a frame either side: the rounded offset decides which block plays it.

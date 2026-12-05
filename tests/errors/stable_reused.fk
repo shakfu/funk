@@ -1,0 +1,8 @@
+-- expect: is not a live StablePtr; was it freed?
+-- A freed StablePtr whose slot a new one took does not reach the new value.
+main = do
+  a <- newStablePtr 1
+  freeStablePtr a
+  b <- newStablePtr 2
+  print (deRefStablePtr b)
+  print (deRefStablePtr a)

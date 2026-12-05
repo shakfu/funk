@@ -41,6 +41,7 @@ Clip MakeClip(std::vector<MidiEvent> events, double barBeats)
 	Clip clip;
 	const double last = events.empty() ? 0. : std::fmax(events.back().beat, 0.);
 	if (!(barBeats > 0.)) barBeats = 4.;
+	barBeats = std::fmax(barBeats, kMinClipBeats); // a host's time signature of 1/1024 or the like
 	clip.length = (std::floor(last / barBeats) + 1.) * barBeats;
 	clip.events = std::move(events);
 	return clip;
@@ -63,6 +64,7 @@ bool ReadClip(const std::string& in, size_t& pos, Clip& clip)
 	double length;
 	if (!GetU64(in, pos, count) || !GetDouble(in, pos, length) || length < 0.) return false;
 	if (count > (in.size() - pos) / 12) return false; // 12 bytes per event
+	if (count && length < kMinClipBeats) return false;
 	clip.events.clear();
 	clip.length = length;
 	for (uint64_t i = 0; i < count; ++i) {
@@ -72,6 +74,7 @@ bool ReadClip(const std::string& in, size_t& pos, Clip& clip)
 		memcpy(e.data, in.data() + pos + 1, 3);
 		pos += 4;
 		if (e.size < 1 || e.size > 3 || e.beat < 0. || e.beat >= length) return false;
+		if (!clip.events.empty() && e.beat < clip.events.back().beat) return false; // render needs them sorted
 		clip.events.push_back(e);
 	}
 	return true;

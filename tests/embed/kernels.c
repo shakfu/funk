@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "libfunk.h"
@@ -70,6 +73,27 @@ int main(void) {
   void *lib2 = other ? dlopen(other, RTLD_NOW | RTLD_LOCAL) : NULL;
   long (*gain2)(long) = lib2 ? (long (*)(long))dlsym(lib2, "k_gain") : NULL;
   printf("both load, each its own: %ld %ld\n", gain(7), gain2 ? gain2(7) : -1);
+
+  /* a header the kernel reads, changed, rebuilds it */
+  char header[512], src[1024];
+  snprintf(header, sizeof header, "/tmp/funk-embed-kernels-%d.h", (int)getpid());
+  snprintf(src, sizeof src,
+           "foreign export ccall \"k_hdr\" f :: Int -> Int\nforeign import ccall \"%s KH\" kh :: CInt\n"
+           "f :: Int -> Int\nf x = x * fromIntegral kh\n", header);
+  FILE *h = fopen(header, "w");
+  fputs("#define KH 2\n", h);
+  fclose(h);
+  char *before = build(src);
+  struct stat s1, s2;
+  int built = before && stat(before, &s1) == 0;
+  h = fopen(header, "w");
+  fputs("#define KH 3\n", h);
+  fclose(h);
+  struct timeval later[2] = {{time(NULL) + 10, 0}, {time(NULL) + 10, 0}}; /* newer than the library, by its seconds */
+  utimes(header, later);
+  char *after = build(src);
+  printf("a changed header rebuilds: %d\n", built && after && stat(after, &s2) == 0 && s1.st_ino != s2.st_ino);
+  unlink(header);
 
   /* Float primitives need math.h, and no import names it */
   char *prims = build("foreign export ccall \"k_prims\" f :: Float -> Float\nf :: Float -> Float\nf x = abs (sqrt (exp x) + sin x) - x\n");

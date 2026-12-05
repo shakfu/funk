@@ -133,13 +133,16 @@ void fk_rt_output(FkRt *r, void (*out)(void *ctx, int stream, const char *s, siz
 #endif
 }
 
+static void ring_wake(FkRt *r);
+
 void fk_rt_interrupt(FkRt *r) {
 #ifdef FK_SESSIONS
   atomic_store(&((FkShared *)r)->interrupt, 1);
 #else
-  (void)r;
+  r = NULL; /* fk_rt, defined below */
   atomic_store(&fk_interrupt, 1);
 #endif
+  ring_wake(r);
 }
 
 void fk_message(const char *prefix, const char *fmt, ...) {
@@ -254,6 +257,7 @@ struct FkRt {
   bool verify_reg; /* the root is a register the program held when it called alloc_slow */
   V *stables;
   bool *stable_live;
+  uint16_t *stable_gens; /* each slot's frees so far: a freed pointer does not reach the slot's next value */
   size_t nstables, capstables, free_stable; /* a freed index plus one; a freed slot holds the next */
   pthread_t funk_thread; /* set by task_main */
   FkEvent *ring; /* RING_SLOTS, from ring_init: in the struct, its 512 KiB were initialized data in every compiled program */
@@ -262,10 +266,12 @@ struct FkRt {
   _Atomic size_t ring_dropped;
   size_t stack_size;
 #ifdef __APPLE__
-  dispatch_semaphore_t ring_sem; /* one count per published event */
+  dispatch_semaphore_t ring_sem; /* one count per published event, and one per interrupt_posted */
 #else
   sem_t ring_sem;
 #endif
+  _Atomic bool ring_ready;      /* ring_sem exists: funk_interrupt may post it */
+  _Atomic bool interrupt_posted; /* an interrupt's count is in ring_sem, to wake waitEvent */
   uint32_t capcons; /* fk_cons's */
   int id;              /* in the registry, from 1; stable pointers carry it */
   unsigned gen;        /* the id's generation, 15 bits; stable pointers carry it too */
@@ -328,9 +334,11 @@ static int nlive; /* the handlers are installed while it is not 0 */
 static _Atomic int inflight[MAX_SESSIONS], faulting;
 static bool ending[MAX_SESSIONS]; /* under registry_lock: cleared, not yet free for a new session */
 
-/* A stable pointer's session: its index in the low bits, then the
-   session's id in 9 bits, then the id's generation in 15. A pointer of an
-   ended session finds no session, though a new one has its id. */
+/* A stable pointer: its index in the low 24 bits, then its slot's
+   generation in 16, the session's id in 9, and the id's generation in 15.
+   A pointer of an ended session finds no session, though a new one has its
+   id. */
+#define SLOT_GEN_SHIFT 24
 #define STABLE_SHIFT 40
 #define GEN_SHIFT 49
 static unsigned gens[MAX_SESSIONS]; /* under registry_lock: each id's sessions so far */
@@ -342,9 +350,10 @@ static FkRt *session_check(FkRt *r, void *stable) {
   return r && r->gen == (unsigned)((uintptr_t)stable >> GEN_SHIFT) ? r : NULL;
 }
 
-static FkRt *session_of(void *stable) {
-  unsigned id = stable_id(stable);
-  return id >= 1 && id <= MAX_SESSIONS ? session_check(atomic_load(&sessions[id - 1]), stable) : NULL;
+/* Whether stable is the current thread's session's: it reads no other session, which another thread may free. */
+static bool session_here(void *stable) {
+  FkRt *r = fk_current();
+  return r && (unsigned)r->id == stable_id(stable) && session_check(r, stable);
 }
 
 /* Before a longjmp out of funk code. AddressSanitizer clears the frames a
@@ -2008,19 +2017,25 @@ V fk_p_newstable(V self, V *a) {
       RT->capstables = RT->capstables ? 2 * RT->capstables : 64;
       RT->stables = rt_realloc(RT->stables, RT->capstables * sizeof *RT->stables);
       RT->stable_live = rt_realloc(RT->stable_live, RT->capstables * sizeof *RT->stable_live);
+      RT->stable_gens = rt_realloc(RT->stable_gens, RT->capstables * sizeof *RT->stable_gens);
       if (RT->nstables == 0) fk_add_roots(&RT->stables, &RT->nstables);
     }
+    if (RT->nstables + 1 >= (size_t)1 << SLOT_GEN_SHIFT) fk_error("too many StablePtrs: %zu", RT->nstables);
     i = RT->nstables++;
+    RT->stable_gens[i] = 0;
   }
   RT->stables[i] = a[0];
   RT->stable_live[i] = true;
-  return fk_ptr((void *)((uintptr_t)RT->gen << GEN_SHIFT | (uintptr_t)RT->id << STABLE_SHIFT | (i + 1)));
+  return fk_ptr((void *)((uintptr_t)RT->gen << GEN_SHIFT | (uintptr_t)RT->id << STABLE_SHIFT |
+                         (uintptr_t)RT->stable_gens[i] << SLOT_GEN_SHIFT | (i + 1)));
 }
 
 static size_t stable_index(void *p) {
-  if (session_of(p) != RT) fk_error("%p is not a StablePtr of this session", p);
-  size_t i = (size_t)((uintptr_t)p & (((uintptr_t)1 << STABLE_SHIFT) - 1));
-  if (i == 0 || i > RT->nstables || !RT->stable_live[i - 1]) fk_error("%p is not a live StablePtr; was it freed?", p);
+  if (!session_here(p)) fk_error("%p is not a StablePtr of this session", p);
+  size_t i = (size_t)((uintptr_t)p & (((uintptr_t)1 << SLOT_GEN_SHIFT) - 1));
+  unsigned gen = (unsigned)((uintptr_t)p >> SLOT_GEN_SHIFT & 0xffff);
+  if (i == 0 || i > RT->nstables || !RT->stable_live[i - 1] || RT->stable_gens[i - 1] != gen)
+    fk_error("%p is not a live StablePtr; was it freed?", p);
   return i - 1;
 }
 
@@ -2028,8 +2043,8 @@ static size_t stable_index(void *p) {
    library that switched stacks before calling back would make fk_here
    read a wrong pointer. */
 bool fk_callback_here(void *stable) {
-  FkRt *r = session_of(stable);
-  if (!r || fk_current() != r) return false;
+  if (!session_here(stable)) return false;
+  FkRt *r = fk_current();
   char *sp = (char *)__builtin_frame_address(0);
   return sp >= r->slot && sp < r->slot + FK_SLOT;
 }
@@ -2040,6 +2055,7 @@ V fk_p_freestable(V self, V *a) {
   size_t i = stable_index(FK_PTRV(a[0]));
   RT->stables[i] = FK_MKINT((int64_t)RT->free_stable);
   RT->stable_live[i] = false;
+  RT->stable_gens[i]++;
   RT->free_stable = i + 1;
   return fk_unit;
 }
@@ -2092,6 +2108,23 @@ static void ring_init(void) {
 #else
   sem_init(&RT->ring_sem, 0, 0);
 #endif
+  atomic_store_explicit(&RT->ring_ready, true, memory_order_release);
+}
+
+/* One count more than the events, so a waitEvent blocked on the ring wakes
+   and sees the interrupt. Counts are not tied to events: whichever the
+   waiter takes, those left equal the events not yet run. */
+static void ring_wake(FkRt *r) {
+  if (!r) r = RT;
+  if (!atomic_load_explicit(&r->ring_ready, memory_order_acquire)) return;
+  if (!atomic_exchange(&r->interrupt_posted, true)) SEM_POST(r);
+}
+
+/* After taking a count: true if it was the interrupt's, so no event is due. */
+static bool took_interrupt(void) {
+  if (!atomic_exchange(&RT->interrupt_posted, false)) return false;
+  if (atomic_load(&fk_interrupt)) fk_error("interrupted");
+  return true; /* an interrupt a later call cleared */
 }
 
 FkEvent *fk_event_claim(void *stable) { /* any thread: the ring of the stable pointer's session */
@@ -2158,13 +2191,17 @@ static void run_next(void) {
 }
 
 V fk_p_waitevent(V self, V *a) {
-  SEM_WAIT(RT);
+  do {
+    SEM_WAIT(RT);
+  } while (took_interrupt());
   run_next();
   return fk_unit;
 }
 
 V fk_p_pollevent(V self, V *a) {
-  if (!SEM_TRY(RT)) return fk_false;
+  do {
+    if (!SEM_TRY(RT)) return fk_false;
+  } while (took_interrupt());
   run_next();
   return fk_true;
 }
@@ -2530,6 +2567,12 @@ static bool fault(siginfo_t *si, void *ctx) {
   if (!r) return false;
   lo = __atomic_load_n(&SNAP_LO(r), __ATOMIC_RELAXED); /* the fault may be another thread's */
   if (lo && a >= lo && a < r->snap_hi) { /* a write to the stack's snapshot: keep the page, then let the write happen */
+    if (!pthread_equal(pthread_self(), r->funk_thread)) {
+      /* The collector reads the page and its copy unsynchronised: another thread's write corrupts both. */
+      static const char msg[] = "funk: another thread wrote to funk's stack during a collection\n";
+      if (write(2, msg, sizeof msg - 1) < 0) {}
+      abort();
+    }
     char *pg = (char *)((uintptr_t)a & ~(uintptr_t)(page_size - 1));
     size_t i = (size_t)(pg - lo) / page_size;
     if (!r->snap_copied[i]) {
@@ -2734,6 +2777,7 @@ void fk_stop(FkRt *r, pthread_t th) {
   free(r->snap_copied);
   free(r->stables);
   free(r->stable_live);
+  free(r->stable_gens);
   free(r->ring);
 #ifdef __APPLE__
   dispatch_release(r->ring_sem);

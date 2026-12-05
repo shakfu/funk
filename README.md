@@ -236,7 +236,7 @@ The prelude defines:
 
 - A local value whose evaluation can act has one type: `let a = newArray 2 nullPtr` holds one pointer type, as with ML's value restriction.
 
-- The REPL prints a result with its `Show` instance. Without one, it prints the value's structure, or `<function> :: type`.
+- The REPL prints a result with its `Show` instance. Without one, it prints the value's structure, `<function> :: type`, or, for an `Array` or `Ring`, `<value> :: type`.
 
 ## Semantics
 

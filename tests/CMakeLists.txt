@@ -26,7 +26,7 @@ foreach(f ${runs})
   if(d STREQUAL "examples")
     set(label example)
   endif()
-  foreach(mode interp compiled types wall)
+  foreach(mode interp compiled plain types wall)
     funk_test(${label}/${n}/${mode} ${label} run ${f} ${mode})
   endforeach()
   foreach(mode reuse fuse report)
@@ -40,7 +40,7 @@ endforeach()
 file(GLOB libs RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/lib/*.fk)
 foreach(f ${libs})
   get_filename_component(n ${f} NAME_WE)
-  foreach(mode interp compiled types wall)
+  foreach(mode interp compiled plain types wall)
     funk_test(lib/${n}/${mode} lib run ${f} ${mode} -M lib)
   endforeach()
 endforeach()
@@ -242,7 +242,7 @@ set(PKG ${CMAKE_CURRENT_BINARY_DIR}/package)
 add_test(NAME embed/package COMMAND sh -c "rm -rf \"$0\" && \"$1\" --install \"$2\" --prefix \"$0/inst\" >/dev/null && \"$1\" -S \"$3\" -B \"$0/b\" -DCMAKE_PREFIX_PATH=\"$0/inst\" -DFUNK_VERSION=$4 >/dev/null && \"$1\" --build \"$0/b\" >/dev/null && \"$0/b/host\""
   ${PKG} ${CMAKE_COMMAND} ${PROJECT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/embed/package ${PROJECT_VERSION})
 set_tests_properties(embed/package PROPERTIES LABELS embed TIMEOUT 300 PASS_REGULAR_EXPRESSION "^55\n$")
-foreach(n signals output interrupt memory overflow session sessions compile_limit kernels teardown specialize rollback inflight defined)
+foreach(n signals output interrupt memory overflow session sessions compile_limit kernels teardown specialize rollback inflight defined nested cache_race)
   add_executable(embed_${n} embed/${n}.c)
   target_link_libraries(embed_${n} PRIVATE libfunk)
   if(FUNK_SANITIZE)
@@ -269,6 +269,13 @@ add_test(NAME embed/defined
   COMMAND sh -c "\"$<TARGET_FILE:embed_defined>\" tests/embed/defined.fk 2>/dev/null | diff tests/embed/defined.expected -"
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 set_tests_properties(embed/defined PROPERTIES LABELS embed TIMEOUT 120)
+add_test(NAME embed/nested COMMAND sh -c "\"$<TARGET_FILE:embed_nested>\" \"$0\" 2>/dev/null" ${CMAKE_CURRENT_SOURCE_DIR}/embed)
+set_tests_properties(embed/nested PROPERTIES LABELS "embed;ffi" TIMEOUT 120
+  ENVIRONMENT "XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/nested-cache"
+  PASS_REGULAR_EXPRESSION "^ok   -\nok   -\nok   -\nok   2\nfail -\nnested funk_eval: refused\nok   7\nok   4\nhost continues, status 0\n$")
+add_test(NAME embed/cache_race COMMAND sh -c "rm -rf \"$1\" && \"$0\" tests/embed/cache_race.fk \"$1\" 2>/dev/null"
+  $<TARGET_FILE:embed_cache_race> ${CMAKE_CURRENT_BINARY_DIR}/cache-race WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(embed/cache_race PROPERTIES LABELS "embed;ffi" TIMEOUT 300 PASS_REGULAR_EXPRESSION "^failed loads: 0 of 18\n$")
 add_test(NAME embed/inflight COMMAND embed_inflight)
 set_tests_properties(embed/inflight PROPERTIES LABELS embed TIMEOUT 60
   PASS_REGULAR_EXPRESSION "^written before funk_free returned: yes\nfunk_free waited: yes\na claim after funk_free: none\n$")
@@ -600,7 +607,7 @@ set_tests_properties(cli/ffi_cache_unsafe PROPERTIES LABELS cli
   PASS_REGULAR_EXPRESSION "cannot use [^\n]*unsafe_cache/funk/ffi, or a directory above it, for compiled C: it must be a directory you own that others cannot write")
 
 # Under AddressSanitizer (FUNK_SANITIZE=address), what ASan itself changes:
-# - run/overflow/interp: ASan prints a warning when a longjmp leaves funk's large stack
+# - run/overflow/interp and /plain: ASan prints a warning when a longjmp leaves funk's large stack
 #   (rt.c, fk_unwinding), into the output the test compares;
 # - embed/memory: its limits are of resident memory, which ASan's shadow memory exceeds;
 # - embed/sessions: freed memory waits in ASan's quarantine, so it measures without one.
@@ -608,7 +615,7 @@ set_tests_properties(cli/ffi_cache_unsafe PROPERTIES LABELS cli
 if(FUNK_SANITIZE MATCHES "address")
   # embed/overflow: ASan defines malloc, in the test's own image where it links statically, so nothing recovers there
   set_tests_properties(embed/overflow embed/overflow/stress PROPERTIES DISABLED TRUE)
-  set_tests_properties(run/overflow/interp embed/memory embed/memory/stress PROPERTIES DISABLED TRUE)
+  set_tests_properties(run/overflow/interp run/overflow/plain embed/memory embed/memory/stress PROPERTIES DISABLED TRUE)
   set_tests_properties(embed/sessions PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:quarantine_size_mb=0")
   set_tests_properties(embed/sessions/stress PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:quarantine_size_mb=0;FUNK_GCSTRESS=1")
 endif()
@@ -620,6 +627,7 @@ endif()
 # - embed/memory: its limits are of resident memory, which TSan's shadow memory exceeds.
 if(FUNK_SANITIZE MATCHES "thread")
   set_tests_properties(run/gc/interp run/gcdeep/interp run/overflow/interp run/reuse/interp run/stress/interp
-    run/trmc/interp stress/gc/interp stress/gcdeep/interp error/stack_overflow ffi/efault/interp
+    run/trmc/interp run/gc/plain run/gcdeep/plain run/overflow/plain run/reuse/plain run/stress/plain run/trmc/plain
+    stress/gc/interp stress/gcdeep/interp error/stack_overflow ffi/efault/interp
     embed/interrupt embed/overflow embed/overflow/stress embed/memory embed/memory/stress PROPERTIES DISABLED TRUE)
 endif()

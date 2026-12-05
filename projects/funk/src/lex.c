@@ -58,8 +58,11 @@ static int lex_escape(Lexer *L) {
   int c = peekc(L, 0);
   if (isdigit(c)) {
     int v = 0;
-    while (isdigit(peekc(L, 0))) { v = v * 10 + peekc(L, 0) - '0'; adv(L); }
-    if (v > 255) cerror(line, col, "character escape out of range");
+    while (isdigit(peekc(L, 0))) {
+      v = v * 10 + peekc(L, 0) - '0';
+      if (v > 255) cerror(line, col, "character escape out of range");
+      adv(L);
+    }
     return v;
   }
   adv(L);

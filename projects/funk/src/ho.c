@@ -15,15 +15,29 @@
 
 #define HO_MAX_COPIES 4000 /* per chunk */
 
+/* A global's arity, or -1 if unknown. */
+static int global_arity(int g) {
+  Global *G = &CS->globals.a[g];
+  if (G->prim >= 0) return fk_prims[G->prim].arity;
+  if (G->ffi) return G->ffi->arity;
+  if (G->bind && G->bind->e->k == E_LAM) return G->bind->e->lam->n;
+  return G->lam ? G->lam->n : -1; /* a class method's selector: the dictionary, then the method's parameters */
+}
+
 /* Can e be substituted into a copy? Its variables must be globals, its
    own lambda parameters (inner), or locals of the call site (outer), which
-   are collected in fv. */
-static bool liftable(Expr *e, Nm *inner, Nm *outer, int depth, Fv *fv) {
+   are collected in fv. A copy evaluates e at each use, where the call
+   evaluated it once: outside a lambda (!under) e must be a value, whose
+   evaluation has no effect, cannot fail and costs nothing. An outer local
+   becomes a parameter of the copy, so it must not be a thunk, which
+   passing it would force. */
+static bool liftable(Expr *e, Nm *inner, Nm *outer, int depth, Fv *fv, bool under) {
   if (depth > 6) return false;
   switch (e->k) {
   case E_VAR:
     if (el_in(inner, e->name)) return true;
     if (!e->global_ref && el_in(outer, e->name)) {
+      if (el_lazy(outer, e->name)) return false;
       if (el_fv_index(fv, e->name) < 0) {
         VPUSH(fv->names, e->name);
         VPUSH(fv->types, e->ty);
@@ -33,28 +47,37 @@ static bool liftable(Expr *e, Nm *inner, Nm *outer, int depth, Fv *fv) {
     return global_lookup(e->name) >= 0;
   case E_CON: case E_INT: case E_FLOAT: case E_CHAR: case E_STR: return true;
   case E_APP:
-    if (!liftable(e->fn, inner, outer, depth + 1, fv)) return false;
+    if (!under) { /* a constructor's application, or a global's partial one */
+      Expr *f = e->fn;
+      if (f->k != E_CON) {
+        if (f->k != E_VAR || el_in(inner, f->name) || (!f->global_ref && el_in(outer, f->name))) return false;
+        int g = global_lookup(f->name);
+        if (g < 0 || e->n >= global_arity(g)) return false;
+      }
+    }
+    if (!liftable(e->fn, inner, outer, depth + 1, fv, under)) return false;
     for (int i = 0; i < e->n; i++)
-      if (!liftable(e->args[i], inner, outer, depth + 1, fv)) return false;
+      if (!liftable(e->args[i], inner, outer, depth + 1, fv, under)) return false;
     return true;
   case E_LAM:
     for (int i = 0; i < e->lam->n; i++) inner = el_nm(inner, e->lam->params[i]);
-    return liftable(e->lam->body, inner, outer, depth + 1, fv);
+    return liftable(e->lam->body, inner, outer, depth + 1, fv, true);
   case E_IF:
-    return liftable(e->cond, inner, outer, depth + 1, fv) && liftable(e->then_, inner, outer, depth + 1, fv) &&
-           liftable(e->else_, inner, outer, depth + 1, fv);
-  case E_ANN: return liftable(e->body, inner, outer, depth + 1, fv);
+    return under && liftable(e->cond, inner, outer, depth + 1, fv, under) &&
+           liftable(e->then_, inner, outer, depth + 1, fv, under) && liftable(e->else_, inner, outer, depth + 1, fv, under);
+  case E_ANN: return liftable(e->body, inner, outer, depth + 1, fv, under);
   case E_CASE: /* as clauses with patterns desugar: \$a0 $a1 -> case $a0 $a1 of ... */
+    if (!under) return false;
     for (int i = 0; i < e->ns; i++)
-      if (!liftable(e->scruts[i], inner, outer, depth + 1, fv)) return false;
+      if (!liftable(e->scruts[i], inner, outer, depth + 1, fv, under)) return false;
     for (int a = 0; a < e->na; a++) {
       Alt *alt = e->alts[a];
       if (alt->rhs.nwg) return false;
       Nm *t = inner;
       for (int i = 0; i < alt->np; i++) t = el_pat_nm(alt->pats[i], t);
       for (int i = 0; i < alt->rhs.ng; i++)
-        if ((alt->rhs.guards[i] && !liftable(alt->rhs.guards[i], t, outer, depth + 1, fv)) ||
-            !liftable(alt->rhs.bodies[i], t, outer, depth + 1, fv))
+        if ((alt->rhs.guards[i] && !liftable(alt->rhs.guards[i], t, outer, depth + 1, fv, under)) ||
+            !liftable(alt->rhs.bodies[i], t, outer, depth + 1, fv, under))
           return false;
     }
     return true;
@@ -376,7 +399,7 @@ static void ho_call(Expr *e, Nm *locals) {
     copy_n(try.names.a, fv.names.a, (size_t)fv.names.n * sizeof(char *));
     copy_n(try.types.a, fv.types.a, (size_t)fv.names.n * sizeof(Type *));
     try.names.cap = try.types.cap = fv.names.n + 8;
-    if (!liftable(x, NULL, locals, 0, &try) || try.names.n > 4) continue;
+    if (!liftable(x, NULL, locals, 0, &try, false) || try.names.n > 4) continue;
     fv = try;
     use[i] = true;
     nuse++;
@@ -411,7 +434,7 @@ static void ho_call(Expr *e, Nm *locals) {
     ST->tsub = ts.a;
     ST->ntsub = ts.n;
     sb_puts(&k, "<");
-    for (int i = 0; i < L->n; i++) sb_printf(&k, "%s%s", i ? "," : "", L->ptypes[i] ? type_str(el_apply(L->ptypes[i])) : "$");
+    for (int i = 0; i < L->n; i++) sb_printf(&k, "%s%s", i ? "," : "", L->ptypes[i] ? type_key(el_apply(L->ptypes[i])) : "$");
     sb_puts(&k, ">");
     ST->tsub = saved;
     ST->ntsub = nsaved;
@@ -490,7 +513,7 @@ static void ho_call(Expr *e, Nm *locals) {
 static void ho_expr(Expr *e, Nm *s);
 
 static Nm *ho_group(Group *g, Nm *s) {
-  for (int i = 0; i < g->n; i++) s = el_nm(s, g->b[i]->name);
+  s = el_group_nm(s, g);
   for (int i = 0; i < g->n; i++) ho_expr(g->b[i]->e, s);
   return s;
 }

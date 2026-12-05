@@ -302,7 +302,7 @@ static const char *specialize(int g, Type **tys, int n) {
   sb_printf(&nm, "%s@", ob->name);
   for (int i = 0; i < n; i++) {
     if (el_ground_depth(tys[i]) > 4) return NULL;
-    sb_printf(&nm, "%s%s", i ? "," : "", type_str(tys[i]));
+    sb_printf(&nm, "%s%s", i ? "," : "", type_key(tys[i]));
   }
   const char *name = intern(nm.s);
   int old = global_lookup(name);
@@ -650,7 +650,7 @@ Bind *dict_bind(InstDef *in) {
 
 Nm *el_nm(Nm *s, const char *name) {
   Nm *n = NEW(Nm);
-  *n = (Nm){name, s};
+  *n = (Nm){name, s, false};
   return n;
 }
 
@@ -659,6 +659,23 @@ bool el_in(Nm *s, const char *name) {
     if (s->name == name) return true;
   return false;
 }
+
+static int nm_kind(void *env, const char *name) {
+  for (Nm *s = env; s; s = s->next)
+    if (s->name == name) return s->lazy ? 2 : 1;
+  return 0;
+}
+
+Nm *el_group_nm(Nm *s, Group *g) {
+  for (int i = 0; i < g->n; i++) {
+    bool lazy = resolve_thunk(g, g->b[i], nm_kind, s);
+    s = el_nm(s, g->b[i]->name);
+    s->lazy = lazy;
+  }
+  return s;
+}
+
+bool el_lazy(Nm *s, const char *name) { return nm_kind(s, name) == 2; }
 
 Nm *el_pat_nm(Pat *p, Nm *s) {
   if (p->k == P_VAR) return el_nm(s, p->name);

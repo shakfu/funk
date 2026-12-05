@@ -1,0 +1,13 @@
+x = 1
+x = 2; y = head ([] :: [Int]); z = 3
+x
+z
+f n = n + 1
+f n = head ([] :: [Int]); w = f 0
+f 1
+data T = A | B deriving Show; t = head ([] :: [T])
+A
+data T = C | D deriving Show
+D
+x = 5
+x
