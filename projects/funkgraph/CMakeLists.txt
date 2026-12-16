@@ -12,7 +12,7 @@ add_library(funkgraph STATIC graph.c events.c voices.c table.c controls.c stream
 target_link_libraries(funkgraph PUBLIC Threads::Threads)
 set_target_properties(funkgraph PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_options(funkgraph PRIVATE -Wall -Wextra)
-target_include_directories(funkgraph PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(funkgraph PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}> $<INSTALL_INTERFACE:include/funkgraph>)
 
 # lib/kernels.fk, compiled for lib/dsp.fk's signals, into FUNK_DSP_LIB. The C's
 # first line, /* link: -lm */, names its libraries; kernels.rsp holds them.
@@ -38,3 +38,18 @@ target_compile_options(funkdsp PRIVATE -O2) # in every build type: the audio thr
 set(CMAKE_C_CREATE_SHARED_MODULE "${CMAKE_C_CREATE_SHARED_MODULE} @${KERNELS_RSP}")
 set_target_properties(funkdsp PROPERTIES PREFIX "" SUFFIX ".so" LINK_DEPENDS ${KERNELS_RSP}
   LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+# find_package(funkgraph): funkgraph::funkgraph, its headers in include/funkgraph
+# (graph.fk's imports name them), and funkdsp.so in lib/funk; not when funk is
+# included by another project. Its own package: it needs nothing of libfunk.
+if(CMAKE_SOURCE_DIR STREQUAL funk_SOURCE_DIR)
+  install(TARGETS funkgraph EXPORT funkgraphTargets ARCHIVE DESTINATION lib)
+  install(FILES graph.h table.h controls.h stream.h DESTINATION include/funkgraph)
+  install(TARGETS funkdsp LIBRARY DESTINATION lib/funk)
+  install(EXPORT funkgraphTargets NAMESPACE funkgraph:: DESTINATION lib/cmake/funkgraph)
+  include(CMakePackageConfigHelpers)
+  write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/funkgraphConfigVersion.cmake
+    VERSION ${PROJECT_VERSION} COMPATIBILITY ExactVersion)
+  install(FILES cmake/funkgraphConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/funkgraphConfigVersion.cmake
+    DESTINATION lib/cmake/funkgraph)
+endif()

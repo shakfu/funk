@@ -28,12 +28,11 @@ typedef struct {
   int nlast_imps;
   VEC(ImportInfo) repl_imps; /* in scope at the prompt: `import` inputs and :l files' imports */
   Exports prepare_none;
-  int funk_call_checked, funk_call_checked_n; /* type_str allocates: check a global once */
   int bound_from, bound_to; /* globals the last funk_eval or funk_load_file bound */
   Chunk *installing; /* undone if installing it fails at run time, with fixities to installing_fix */
   int installing_fix;
 } DriverState;
-static const DriverState driver_init = {.funk_call_checked = -1};
+static const DriverState driver_init = {0};
 #define ST ((DriverState *)fk_here()->cc[CC_DRIVER])
 
 void *driver_state_new(void) {
@@ -62,9 +61,11 @@ static void adopt_imports(void) {
   }
 }
 
-static void report(const char *fmt, const char *arg) { fk_message("funk: ", fmt, arg); }
+static void report(const char *fmt, const char *arg) { fk_report(FK_DIAG_ERROR, NULL, 0, 0, "funk: ", fmt, arg); }
 
 const char *funk_version(void) { return FUNK_VERSION; }
+
+int funk_api_version(void) { return FUNK_API_VERSION; }
 
 /* A session (libfunk.h): its thread runs funk_run's jobs, one at a time,
    until funk_free (embedding.md, phase 2). */
@@ -79,6 +80,8 @@ struct funk {
   bool ready, ok, done, stop;
   const char *const *cc_args; /* funk_config's, for the session's thread */
   int ncc_args;
+  void (*diag)(void *ctx, const funk_diagnostic *d); /* funk_on_diagnostic */
+  void *diag_ctx;
 };
 
 /* The api's functions but funk_run, funk_free, funk_interrupt, funk_output
@@ -827,21 +830,6 @@ char *funk_type_of(funk *f, const char *src, const char *name) {
   return t ? plain(xsprintf("%s", t)) : NULL;
 }
 
-/* The type funk_call accepts for n arguments: every arrow `->` or `->>`. */
-static bool int_function(Type *t, int n) {
-  SB want = {0};
-  sb_puts(&want, "");
-  for (int i = 0; i < n; i++) sb_puts(&want, "Int -> ");
-  sb_puts(&want, "Int");
-  SB got = {0};
-  sb_puts(&got, "");
-  for (const char *s = type_str(t); *s; s++) {
-    sb_printf(&got, "%c", *s);
-    if (s[0] == '-' && s[1] == '>' && s[2] == '>') s++; /* `->>` as `->` */
-  }
-  return strcmp(want.s, got.s) == 0;
-}
-
 void funk_on_fatal(funk *f, void (*fn)(void *ctx, const char *msg), void *ctx) {
   fk_rt_on_fatal(f->rt, fn, ctx);
 }
@@ -850,26 +838,105 @@ void funk_interrupt(funk *f) { fk_rt_interrupt(f->rt); }
 
 void funk_output(funk *f, void (*out)(void *ctx, int stream, const char *s, size_t n), void *ctx) { fk_rt_output(f->rt, out, ctx); }
 
-bool funk_call(funk *f, const char *name, int n, const long *args, long *result) {
+/* What funk_callv passes for t, or -1 if it cannot. */
+static int value_type(Type *t) {
+  t = repr(t);
+  if (t->k != TY_CON) return -1;
+  if (t->n == 0 && !strcmp(t->name, "Int")) return FUNK_INT;
+  if (t->n == 0 && !strcmp(t->name, "Float")) return FUNK_FLOAT;
+  if (t->n == 0 && !strcmp(t->name, "()")) return FUNK_UNIT;
+  if (t->n == 1 && !strcmp(t->name, "Ptr")) return FUNK_PTR;
+  return -1;
+}
+
+static const char *const value_names[] = {[FUNK_UNIT] = "()", [FUNK_INT] = "Int", [FUNK_FLOAT] = "Float", [FUNK_PTR] = "Ptr"};
+
+/* Whether name's type takes args and gives a value funk_callv returns; its
+   result type in *res. Walks the type without allocating. */
+static bool callable(const char *name, Type *t, int n, const funk_value *args, int *res) {
+  t = repr(t);
+  for (int i = 0; i < n; i++, t = repr(t->args[1])) {
+    if (t->k != TY_CON || strcmp(t->name, "->") || t->n != 2) {
+      fk_report(FK_DIAG_ERROR, NULL, 0, 0, "funk: ", "`%s` takes fewer than %d arguments", name, n);
+      return false;
+    }
+    int a = value_type(t->args[0]);
+    if ((unsigned)args[i].type > FUNK_PTR || a != (int)args[i].type) {
+      fk_report(FK_DIAG_ERROR, NULL, 0, 0, "funk: ", "`%s`'s argument %d: %s given, where its type is %s", name, i + 1,
+                (unsigned)args[i].type > FUNK_PTR ? "an unknown funk_type" : value_names[args[i].type],
+                a < 0 ? "not (), Int, Float or Ptr" : value_names[a]);
+      return false;
+    }
+  }
+  if ((*res = value_type(t)) < 0) {
+    fk_report(FK_DIAG_ERROR, NULL, 0, 0, "funk: ", "`%s`'s result after %d argument%s is not (), Int, Float or Ptr", name, n, n == 1 ? "" : "s");
+    return false;
+  }
+  return true;
+}
+
+bool funk_callv(funk *f, const char *name, int n, const funk_value *args, funk_value *result) {
   ON_THREAD(f, false);
-  int g = global_lookup(intern(name));
+  int g = global_lookup(intern(name)), res;
   if (g < 0) {
     report("`%s` is not defined", name);
     return false;
   }
-  if (g != ST->funk_call_checked || n != ST->funk_call_checked_n) {
-    if (n < 1 || n > 8 || !int_function(CS->globals.a[g].type, n)) {
-      report("funk_call needs a function from Int arguments to Int: `%s`", name);
-      return false;
-    }
-    ST->funk_call_checked = g, ST->funk_call_checked_n = n;
+  if (n < 1 || n > 8) {
+    report("funk_callv takes 1 to 8 arguments, for `%s`", name);
+    return false;
   }
+  if (!callable(name, CS->globals.a[g].type, n, args, &res)) return false;
   if (!fk_error_jmp) atomic_store(&fk_interrupt, 0); /* nested: the outer call's interrupt stands */
   CATCH_RUNTIME(return false);
   install_prelude();
   V a[8];
-  for (int i = 0; i < n; i++) a[i] = FK_MKINT(args[i]);
-  *result = FK_INT(fk_apply(interp_global(g), n, a));
+  for (int i = 0; i < n; i++) {
+    switch (args[i].type) {
+    case FUNK_UNIT: a[i] = fk_unit; break;
+    case FUNK_INT: a[i] = FK_MKINT(args[i].i); break;
+    case FUNK_FLOAT: a[i] = fk_float(args[i].f); break;
+    case FUNK_PTR: a[i] = fk_ptr(args[i].p); break;
+    }
+  }
+  V r = fk_apply(interp_global(g), n, a);
+  result->type = (funk_type)res;
+  switch (res) {
+  case FUNK_UNIT: result->i = 0; break;
+  case FUNK_INT: result->i = FK_INT(r); break;
+  case FUNK_FLOAT: result->f = FK_FLOATV(r); break;
+  case FUNK_PTR: result->p = FK_PTRV(r); break;
+  }
   fk_error_jmp = outer_jmp;
   return true;
+}
+
+bool funk_call(funk *f, const char *name, int n, const long *args, long *result) {
+  ON_THREAD(f, false);
+  funk_value a[8], r;
+  if (n < 1 || n > 8) {
+    report("funk_call takes 1 to 8 arguments, for `%s`", name);
+    return false;
+  }
+  for (int i = 0; i < n; i++) a[i] = (funk_value){.type = FUNK_INT, .i = args[i]};
+  if (!funk_callv(f, name, n, a, &r)) return false;
+  if (r.type != FUNK_INT) {
+    report("funk_call needs a function from Int arguments to Int: `%s`", name);
+    return false;
+  }
+  *result = r.i;
+  return true;
+}
+
+static void diag_hook(void *ctx, int severity, const char *file, int line, int col, const char *msg) {
+  funk *f = ctx;
+  static const funk_severity sev[] = {[FK_DIAG_ERROR] = FUNK_ERROR, [FK_DIAG_WARNING] = FUNK_WARNING, [FK_DIAG_RUNTIME] = FUNK_RUNTIME_ERROR};
+  funk_diagnostic d = {sev[severity], file, line, col, msg};
+  f->diag(f->diag_ctx, &d);
+}
+
+void funk_on_diagnostic(funk *f, void (*fn)(void *ctx, const funk_diagnostic *d), void *ctx) {
+  f->diag = fn;
+  f->diag_ctx = ctx;
+  fk_rt_on_diagnostic(f->rt, fn ? diag_hook : NULL, f);
 }

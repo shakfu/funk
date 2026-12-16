@@ -239,10 +239,11 @@ funk_test(embed/plugin "embed;ffi" plugins $<TARGET_FILE:embed_plugins> $<TARGET
   tests/embed/plugin.fk -Itests/ffi -Itests/embed -L$<TARGET_FILE_DIR:fkt> -lfkt)
 # installed, then found by a host's CMake
 set(PKG ${CMAKE_CURRENT_BINARY_DIR}/package)
-add_test(NAME embed/package COMMAND sh -c "rm -rf \"$0\" && \"$1\" --install \"$2\" --prefix \"$0/inst\" >/dev/null && \"$1\" -S \"$3\" -B \"$0/b\" -DCMAKE_PREFIX_PATH=\"$0/inst\" -DFUNK_VERSION=$4 >/dev/null && \"$1\" --build \"$0/b\" >/dev/null && \"$0/b/host\""
+add_test(NAME embed/package COMMAND sh -c "rm -rf \"$0\" && \"$1\" --install \"$2\" --prefix \"$0/inst\" >/dev/null && \"$1\" -S \"$3\" -B \"$0/b\" -DCMAKE_PREFIX_PATH=\"$0/inst\" -DFUNK_VERSION=$4 >/dev/null && \"$1\" --build \"$0/b\" >/dev/null && \"$0/b/host\" && \"$0/b/graphhost\""
   ${PKG} ${CMAKE_COMMAND} ${PROJECT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/embed/package ${PROJECT_VERSION})
-set_tests_properties(embed/package PROPERTIES LABELS embed TIMEOUT 300 PASS_REGULAR_EXPRESSION "^55\n$")
-foreach(n signals output interrupt memory overflow session sessions compile_limit kernels teardown specialize rollback inflight defined nested cache_race)
+set_tests_properties(embed/package PROPERTIES LABELS embed TIMEOUT 300
+  PASS_REGULAR_EXPRESSION "^55\nonsets 4\ndiagnostic 0 <host>:1:5 [^\n]*`nosuch`[^\n]*\ngraph 0.25\n$")
+foreach(n signals output interrupt memory overflow session sessions compile_limit kernels teardown specialize rollback inflight defined nested cache_race typed)
   add_executable(embed_${n} embed/${n}.c)
   target_link_libraries(embed_${n} PRIVATE libfunk)
   if(FUNK_SANITIZE)
@@ -269,6 +270,9 @@ add_test(NAME embed/defined
   COMMAND sh -c "\"$<TARGET_FILE:embed_defined>\" tests/embed/defined.fk 2>/dev/null | diff tests/embed/defined.expected -"
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 set_tests_properties(embed/defined PROPERTIES LABELS embed TIMEOUT 120)
+add_test(NAME embed/typed COMMAND sh -c "\"$<TARGET_FILE:embed_typed>\" | diff tests/embed/typed.expected -"
+  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(embed/typed PROPERTIES LABELS embed TIMEOUT 120)
 add_test(NAME embed/nested COMMAND sh -c "\"$<TARGET_FILE:embed_nested>\" \"$0\" 2>/dev/null" ${CMAKE_CURRENT_SOURCE_DIR}/embed)
 set_tests_properties(embed/nested PROPERTIES LABELS "embed;ffi" TIMEOUT 120
   ENVIRONMENT "XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/nested-cache"

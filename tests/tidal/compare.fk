@@ -33,7 +33,7 @@ cycOn k r pat = concatMap (\c -> sort (map (\e -> case p.wholeOrPart e of
 out name k r pat = putStrLn (name ++ " " ++ show (cycOn k r pat))
 
 outC name k r m pat = putStrLn (name ++ " " ++ show (concatMap (\c -> sort (map (\e -> case p.wholeOrPart e of
-    w -> (w.start, w.stop, r e.value, e.context.contextPosition)) (p.onsetsState pat (p.State (p.Span (c * t) ((c + 1) * t)) m)))) [0 .. k - 1]))
+    w -> (w.start, w.stop, r e.value, e.context.contextPosition)) (filter (.onset) (p.queryState pat (p.State (p.Span (c * t) ((c + 1) * t)) m))))) [0 .. k - 1]))
 
 sampled name pat = putStrLn (name ++ " " ++ show (map (\i -> case div (i * t) 4 of
     a -> cat' (map (\e -> fmt e.value) (p.query pat (p.Span a (a + 1))))) [0 .. 7]))

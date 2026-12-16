@@ -1,0 +1,44 @@
+api matches
+eval scale :: Float -> Int -> Float
+scale x k = x * toFloat k
+scale 1.5 3: Float 4.5
+eval second :: Ptr Float ->> Float
+second p = peek (plusPtr p 8)
+second buf: Float 2.5
+eval same :: Ptr Float -> Ptr Float
+same p = p
+same buf: buf
+eval hello :: () ->> ()
+hello u = putStrLn "hello"
+hello
+hello (): ()
+eval inc :: Int -> Int
+inc x = x + 1
+funk_call inc 41: ok 42
+  [error] `scale`'s argument 1: Int given, where its type is Float
+scale with an Int first: failed
+  [error] `scale` takes fewer than 3 arguments
+scale with 3 arguments: failed
+eval pair :: Int -> (Int, Int)
+pair x = (x, x)
+  [error] `pair`'s result after 1 argument is not (), Int, Float or Ptr
+pair 1: failed
+  [error] `scale`'s argument 1: Int given, where its type is Float
+funk_call scale: failed
+  [error] `nothing` is not defined
+nothing: failed
+eval bad = 1 +
+  [error] <test>:1:10: expected an expression, found end of input
+eval worse = True + 1
+  [error] <test>:1:9: no instance `Num Bool`
+eval half :: Int -> Int
+half x = div x 0
+  [runtime error] divide by zero
+half 4: failed
+eval pick :: Int -> Int
+pick x = case x of
+  1 -> 10
+  [warning] <test>:2:10: non-exhaustive patterns in `pick`; not matched: _
+  [runtime error] <test>:2:10: non-exhaustive patterns at <test>:2:10
+pick 2: failed
+eval bad = 1 +

@@ -83,6 +83,7 @@ endif()
 if(CMAKE_SOURCE_DIR STREQUAL funk_SOURCE_DIR)
   install(TARGETS funk RUNTIME DESTINATION bin)
   install(TARGETS libfunk EXPORT funkTargets ARCHIVE DESTINATION lib PUBLIC_HEADER DESTINATION include)
+  install(DIRECTORY ${funk_SOURCE_DIR}/lib/ DESTINATION share/funk/lib FILES_MATCHING PATTERN "*.fk") # for funk_module_dir
   install(EXPORT funkTargets NAMESPACE funk:: DESTINATION lib/cmake/funk)
   include(CMakePackageConfigHelpers)
   write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/funkConfigVersion.cmake COMPATIBILITY ExactVersion)

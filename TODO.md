@@ -157,6 +157,8 @@ Ideas from [tzfm/rustel](https://github.com/tzfm/rustel), a Rust port of Strudel
 
   - If one script per process proves limiting, read the script from each instance's state instead of the environment.
 
+- [ ] 0.13's by-ear run in REAPER on Linux, which followed the release ([docs/dev/dirt-acceptance.md](docs/dev/dirt-acceptance.md)). Needs a person at the DAW.
+
 ### Correctness
 
 - [ ] `embed/plugin`'s CI failure (run 41272122243) is explained by ASan's fake stack under GCC, now fixed (CHANGELOG), but was not reproduced on Linux. Watch the `address` jobs.
@@ -185,9 +187,35 @@ Ideas from [tzfm/rustel](https://github.com/tzfm/rustel), a Rust port of Strudel
 
 ### Embedding
 
+libfunk as the product ([docs/dev/261123-status.md](docs/dev/261123-status.md), libfunk's gaps 1-3, 8-10):
+
+- [x] A documented subset of `libfunk.h` with a stability promise, and a version check a host can make at compile and run time. Done 2026-12-16: `FUNK_API_VERSION`, `funk_api_version()`.
+
+- [x] Typed `funk_call` arguments and result, at least `Float` and pointers. Done 2026-12-16: `funk_callv`.
+
+- [ ] Move the hosts' calls to `funk_callv`, so their entry points take `Ptr`s rather than `Int`s cast back with `plusPtr nullPtr` (`funk_clap.cpp:80`, funk-live's `STEP` and `SLOTS`).
+
+- [x] Errors as records, with file, line, column and message. Done 2026-12-16: `funk_on_diagnostic`. Runtime errors other than a failed `case` have no place.
+
+- [x] An export list for `pattern` ([docs/dev/261122-review.md](docs/dev/261122-review.md) 5.6). Done 2026-12-16: 176 helpers private; names any test uses stay exported.
+
+- [ ] A stated promise for the `lib/*.fk` modules the hosts use, such as `docs/music.md`'s names. `pattern`'s exports were reviewed 2026-12-16; `randAt` and `encodeEvent` stay exported for their tests.
+
+- [x] A guide for embedders, checked by an example host built against the installed package. Done 2026-12-16: [docs/embedding.md](docs/embedding.md), `tests/embed/package`.
+
+- [x] An install target and CMake package for funkgraph. Done 2026-12-16, with `funkdsp.so` and `lib/*.fk`.
+
 - [ ] **Instances in one runtime** ([docs/dev/embedding.md](docs/dev/embedding.md) phase 1, deferred behind sessions): `funk_instance_new` and `funk_instance_free` over module prefixes, reload within an instance, host calls queued onto funk's thread, compiles behind a mutex. Main unknown: whether the undo log can be split by instance. Acceptance test: a Pd external with two instances, one reloaded while the other plays.
 
 - [ ] `fk_cb_failed` is a non-atomic `int`, per session under `FK_SESSIONS` and global otherwise, written on funk's thread and read on an export's; TSan never observed the write, so it is untested, not shown race-free ([docs/dev/261027-lang-review.md](docs/dev/261027-lang-review.md)).
+
+### funk-live for users ([docs/dev/261123-status.md](docs/dev/261123-status.md), priority 5)
+
+- [ ] Multi-line input: funk-live reads one line per input (`getline`, `projects/funk-live/main.c:993`), so a `d1 $` with an indented `# gain` on the next line fails. The plugin reads paragraphs.
+
+- [ ] An install target for funk-live, with its `lib` path found relative to the executable. CMake installs only `funk` and `libfunk`.
+
+- [ ] funk-live binaries from CI; it uploads the plugin only.
 
 ### Real time ([docs/dev/realtime.md](docs/dev/realtime.md))
 
@@ -247,6 +275,8 @@ Ideas from [tzfm/rustel](https://github.com/tzfm/rustel), a Rust port of Strudel
 
 - [ ] Kernels compiled while playing, outside the plugin: `funk-live --audio` has no way to evaluate one (`funk_compile_kernels`). Done in the plugin 2026-11-01.
 
+- [ ] On macOS without the Command Line Tools, a user `foreign export` kernel or a foreign import outside linked glue runs `/usr/bin/cc`, which asks to install them, inside the DAW ([docs/dev/261122-review.md](docs/dev/261122-review.md) 2.3).
+
 - [ ] Under the hardened runtime, `dlopen` refuses a relative path, so a relative `XDG_CACHE_HOME` would fail every kernel load. Make the cache path absolute. The rest is checked ([docs/dev/plugin.md](docs/dev/plugin.md#hardened-hosts)).
 
 - [ ] **LLVM, as Faust uses it**, only if `$CC` proves too slow for kernels without the runtime: about 60 ms per edit at `-O2`, of which 22 ms is clang's start-up and about 20 ms linking. An IR emitter for the export subset alone would be much smaller than `cgen.c`, since that subset has no allocation, closures or constructors. libtcc compiles faster but does not optimize, and its support for the runtime's `__atomic_*` builtins is unverified.
@@ -259,7 +289,7 @@ Ideas from [tzfm/rustel](https://github.com/tzfm/rustel), a Rust port of Strudel
 
 ### Friction log ([docs/dev/patterns.md](docs/dev/patterns.md#friction-log))
 
-- [ ] #6: every `funk_eval` input stays compiled, about 16 KB each. Hosts use `funk_call` per window, so this waits for a host that needs more. A partial rollback was tried and reverted 2026-11-01: it saved 4.8 of 7.4 KB per simple input, and freeing compiler memory risks dangling pointers.
+- [ ] #6: every `funk_eval` input stays compiled, about 16 KB each (28 KB of compiler memory since 2026-11-23, CHANGELOG Unreleased), so a long session grows without bound. Hosts use `funk_call` per window, so this waits for a host that needs more. A partial rollback was tried and reverted 2026-11-01: it saved 4.8 of 7.4 KB per simple input, and freeing compiler memory risks dangling pointers.
 
 ### Other
 

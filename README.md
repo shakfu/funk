@@ -39,7 +39,7 @@ make bench                    # time funk against C; see bench/README.md
 make install                  # install funk into ~/.local/bin
 ```
 
-CMake works directly too: `cmake -B build && cmake --build build && ctest --test-dir build`. `cmake --install build --prefix DIR` installs funk, `libfunk` and its CMake package into `DIR`. `BUILD_TYPE` (default `RelWithDebInfo`) applies when a build directory is first configured.
+CMake works directly too: `cmake -B build && cmake --build build && ctest --test-dir build`. `cmake --install build --prefix DIR` installs funk, `libfunk`, funkgraph and their CMake packages into `DIR` ([docs/embedding.md](docs/embedding.md)). `BUILD_TYPE` (default `RelWithDebInfo`) applies when a build directory is first configured.
 
 ```sh
 funk                          # REPL
@@ -307,6 +307,7 @@ The prelude defines:
 | File | Contents |
 |-|-|
 | [docs/music.md](docs/music.md) | patterns and MIDI: the music library, `funk-live` and the CLAP plugin |
+| [docs/embedding.md](docs/embedding.md) | embedding funk in a C or C++ host with `libfunk` |
 | [docs/dev/design.md](docs/dev/design.md) | language decisions and the alternatives rejected |
 | [docs/dev/architecture.md](docs/dev/architecture.md) | compiler passes, runtime, GC, backends |
 | [docs/dev/roadmap.md](docs/dev/roadmap.md) | planned releases |

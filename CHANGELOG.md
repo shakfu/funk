@@ -14,7 +14,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Slots in the plugin: `d1 $ ...` to `d16`, `p "name"`, `hush`, `mute`, `solo`, `once` and the transitions run in `funk-live.clap` as in funk-live. They loop in Live mode; as a clip, a change to them renders one cycle of every slot. The DAW keeps the tempo, so `setbpm`, `setCycle` and `resetCycles` change nothing and say so. The slot table moved to funkgraph's `stream.c` and is per thread, so each instance's session has its own, rather than a second copy in the plugin.
 
+- `funk_callv` in `libfunk.h` calls a function with `()`, `Int`, `Float` and `Ptr` arguments and result, as tagged `funk_value`s. `funk_call` took `Int`s only, so hosts cast buffers to `Int` and rebuilt them with `plusPtr nullPtr`. `funk_call` is now `funk_callv` at `Int`.
+
+- `funk_on_diagnostic` gives each error and warning to the host as a record: severity, file, line, column and message. Hosts got text on stream 2, and an editor had to parse it. The text is unchanged.
+
+- A stability promise for `libfunk.h`: the functions above its "Tools" line keep their signatures and behaviour within one `FUNK_API_VERSION`, which `funk_api_version()` returns for a host's check. The tool functions behind the `funk` command keep no promise.
+
+- `cmake --install` also installs funkgraph as its own package (`find_package(funkgraph)`, target `funkgraph::funkgraph`), with `funkdsp.so`, and `lib/*.fk` in `share/funk/lib`. `funk`'s package sets `FUNK_MODULE_DIR` to them. An installed host could not import `pattern` or render audio.
+
+- [docs/embedding.md](docs/embedding.md), a guide for embedders. `tests/embed/package` is its example host, built against the installed packages.
+
 ### Changed
+
+- `pattern` has an export list. 190 helper functions and the mini-notation parser's 3 types are private. A name stays exported if Tidal defines it or the hosts, the other modules, the tests or `docs/music.md` use it. The hosts import every exported name unqualified, so each helper could clash with a user's name.
 
 - `funk-midi` is now `funk-live`, and its plugin `funk-live.clap`, in `projects/funk-live`. It plays MIDI, SuperDirt over OSC and internal audio, so "midi" no longer described it, and the two names now mark one program in two forms. The plugin's CLAP id is `com.github.shakfu.funk.funk-live`, which drops the `midi-langs` repository it came from; a DAW project saved with the old plugin no longer finds it. The simulator's variables are `FUNK_LIVE_CLAP_SIM`, `FUNK_LIVE_CLAP_SIM_INTERVAL`, `FUNK_LIVE_CLAP_SIM_LOG`, `FUNK_LIVE_CLAP_SIM_ORDER`, `FUNK_LIVE_CLAP_SIM_SEED` and `FUNK_LIVE_CLAP_UDP_PORT`.
 

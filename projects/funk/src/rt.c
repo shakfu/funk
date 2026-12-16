@@ -152,17 +152,8 @@ void fk_message(const char *prefix, const char *fmt, ...) {
   va_end(ap);
 }
 
-_Noreturn void fk_error(const char *fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  if (fk_on_funk_thread()) {
-    fk_vmessage("runtime error: ", fmt, ap);
-  } else { /* a foreign export on another thread: straight to stderr, as the process ends */
-    fputs("runtime error: ", stderr);
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
-  }
-  va_end(ap);
+/* After a runtime error's message */
+_Noreturn static void error_unwind(void) {
   if (!fk_on_funk_thread()) abort(); /* a foreign export on another thread: funk's handlers are not on this stack */
   if (fk_error_jmp) {
     fk_unwinding();
@@ -171,8 +162,29 @@ _Noreturn void fk_error(const char *fmt, ...) {
   exit(1);
 }
 
+_Noreturn void fk_error(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  if (fk_on_funk_thread()) {
+    fk_vreport(FK_DIAG_RUNTIME, NULL, 0, 0, "runtime error: ", fmt, ap);
+  } else { /* a foreign export on another thread: straight to stderr, as the process ends */
+    fputs("runtime error: ", stderr);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+  }
+  va_end(ap);
+  error_unwind();
+}
+
+/* where: file:line:col */
 _Noreturn void fk_match_fail(const char *where) {
-  fk_error("non-exhaustive patterns at %s", where);
+  const char *c = strrchr(where, ':'), *l = c;
+  while (l && l > where && *--l != ':') {}
+  char file[256];
+  if (!fk_on_funk_thread() || !l || *l != ':' || (size_t)(l - where) >= sizeof file) fk_error("non-exhaustive patterns at %s", where);
+  snprintf(file, sizeof file, "%.*s", (int)(l - where), where);
+  fk_report(FK_DIAG_RUNTIME, file, atoi(l + 1), atoi(c + 1), "runtime error: ", "non-exhaustive patterns at %s", where);
+  error_unwind();
 }
 
 _Noreturn void fk_stack_overflow(void) { fk_error("stack overflow"); }
@@ -281,6 +293,8 @@ struct FkRt {
   struct { void (*fn)(void *); void *arg; } task; /* for task_main */
   void (*fatal)(void *ctx, const char *msg); /* libfunk.h, funk_on_fatal */
   void *fatal_ctx;
+  FkDiagHook diag; /* libfunk.h, funk_on_diagnostic */
+  void *diag_ctx;
   char *getline_line;  /* fk_p_getline's buffer, reused */
   size_t getline_cap;
   V **verify_st;       /* verify_marks's stack */
@@ -365,6 +379,36 @@ void fk_unwinding(void) {
   char *sp = (char *)__builtin_frame_address(0);
   if (RT->stack_top > sp) __asan_unpoison_memory_region(sp, (size_t)(RT->stack_top - sp));
 #endif
+}
+
+void fk_rt_on_diagnostic(FkRt *r, FkDiagHook fn, void *ctx) {
+  r->diag = fn;
+  r->diag_ctx = ctx;
+}
+
+void fk_vreport(int severity, const char *file, int line, int col, const char *prefix, const char *fmt, va_list ap) {
+  FkRt *r = fk_current();
+  if (!r || !r->diag) {
+    fk_vmessage(prefix, fmt, ap);
+    return;
+  }
+  char small[512], *body = small;
+  va_list ap2;
+  va_copy(ap2, ap);
+  int n = vsnprintf(small, sizeof small, fmt, ap);
+  if (n >= (int)sizeof small && (body = malloc((size_t)n + 1))) vsnprintf(body, (size_t)n + 1, fmt, ap2);
+  else if (!body) body = small; /* truncated */
+  va_end(ap2);
+  r->diag(r->diag_ctx, severity, file, line, col, body);
+  fk_message(prefix, "%s", body);
+  if (body != small) free(body);
+}
+
+void fk_report(int severity, const char *file, int line, int col, const char *prefix, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  fk_vreport(severity, file, line, col, prefix, fmt, ap);
+  va_end(ap);
 }
 
 void fk_rt_on_fatal(FkRt *r, void (*fn)(void *ctx, const char *msg), void *ctx) {
@@ -2499,7 +2543,7 @@ static bool overflow_recoverable(FkRt *r, ucontext_t *u) {
 /* The handler returns here, on the session's stack, so the signal mask and
    the signal stack need no restoring and RT works: no siglongjmp. */
 static _Noreturn void overflow_resume(void) {
-  fk_message("runtime error: ", "stack overflow");
+  fk_report(FK_DIAG_RUNTIME, NULL, 0, 0, "runtime error: ", "stack overflow");
   RT->overflowing = false;
   fk_cb_rethrow();
 }

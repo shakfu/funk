@@ -281,7 +281,7 @@ _Noreturn void cerror(int line, int col, const char *fmt, ...) {
   }
   char *prefix = xsprintf("%s:%d:%d: error: ", CS->cur_file, line, col);
   va_start(ap, fmt);
-  fk_vmessage(prefix, fmt, ap);
+  fk_vreport(FK_DIAG_ERROR, CS->cur_file, line, col, prefix, fmt, ap);
   va_end(ap);
   xfree(prefix);
   if (CS->cerr_jmp) {
@@ -293,7 +293,7 @@ _Noreturn void cerror(int line, int col, const char *fmt, ...) {
 
 _Noreturn void compiler_bug(const char *file, int line) {
   const char *base = strrchr(file, '/');
-  fk_message("funk: ", "internal compiler error at %s:%d", base ? base + 1 : file, line);
+  fk_report(FK_DIAG_ERROR, NULL, 0, 0, "funk: ", "internal compiler error at %s:%d", base ? base + 1 : file, line);
   CS->cerr_quiet = false; /* reported above */
   if (CS->cerr_jmp) {
     fk_unwinding();
@@ -306,7 +306,7 @@ void cwarning(int line, int col, const char *fmt, ...) {
   va_list ap;
   char *prefix = xsprintf("%s:%d:%d: warning: ", CS->cur_file, line, col);
   va_start(ap, fmt);
-  fk_vmessage(prefix, fmt, ap);
+  fk_vreport(FK_DIAG_WARNING, CS->cur_file, line, col, prefix, fmt, ap);
   va_end(ap);
   xfree(prefix);
 }

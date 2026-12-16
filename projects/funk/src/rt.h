@@ -410,6 +410,14 @@ void fk_vmessage(const char *prefix, const char *fmt, va_list ap);
 void fk_message_rt(FkRt *r, const char *prefix, const char *fmt, ...);
 void fk_rt_output(FkRt *r, void (*out)(void *ctx, int stream, const char *s, size_t n), void *ctx);
 void fk_rt_on_fatal(FkRt *r, void (*fn)(void *ctx, const char *msg), void *ctx);
+/* A message as a record, for the session's hook (libfunk.h, funk_on_diagnostic):
+   the hook gets the body alone, file NULL and line 0 when it has no place;
+   the text, prefix and body, goes to stream 2 as fk_message writes it. */
+enum { FK_DIAG_ERROR, FK_DIAG_WARNING, FK_DIAG_RUNTIME };
+typedef void (*FkDiagHook)(void *ctx, int severity, const char *file, int line, int col, const char *msg);
+void fk_rt_on_diagnostic(FkRt *r, FkDiagHook fn, void *ctx);
+void fk_vreport(int severity, const char *file, int line, int col, const char *prefix, const char *fmt, va_list ap);
+void fk_report(int severity, const char *file, int line, int col, const char *prefix, const char *fmt, ...);
 void fk_rt_interrupt(FkRt *r);
 _Noreturn void fk_match_fail(const char *where);
 _Noreturn void fk_stack_overflow(void);
