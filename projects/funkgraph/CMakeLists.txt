@@ -9,7 +9,7 @@ add_custom_command(OUTPUT ${MDAPIANO_C}
   DEPENDS ${funk_SOURCE_DIR}/thirdparty/mdapiano/mdapiano.wav ${CMAKE_CURRENT_SOURCE_DIR}/embed.cmake
   VERBATIM)
 add_library(funkgraph STATIC graph.c events.c voices.c table.c controls.c stream.c ${MDAPIANO_C})
-target_link_libraries(funkgraph PUBLIC Threads::Threads)
+target_link_libraries(funkgraph PUBLIC Threads::Threads m) # graph.c calls sin
 set_target_properties(funkgraph PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_options(funkgraph PRIVATE -Wall -Wextra)
 target_include_directories(funkgraph PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}> $<INSTALL_INTERFACE:include/funkgraph>)

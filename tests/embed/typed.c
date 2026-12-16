@@ -49,7 +49,8 @@ static int run(funk *f, void *arg) {
   show("hello ()", funk_callv(f, "hello", 1, (funk_value[]){{.type = FUNK_UNIT}}, &r), r);
   long n = 41, m;
   eval(f, "inc :: Int -> Int\ninc x = x + 1");
-  printf("funk_call inc 41: %s %ld\n", funk_call(f, "inc", 1, &n, &m) ? "ok" : "failed", m);
+  ok = funk_call(f, "inc", 1, &n, &m); /* before printf: its arguments' order is unspecified */
+  printf("funk_call inc 41: %s %ld\n", ok ? "ok" : "failed", m);
   show("scale with an Int first", funk_callv(f, "scale", 2, (funk_value[]){{.type = FUNK_INT, .i = 1}, {.type = FUNK_INT, .i = 3}}, &r), r);
   show("scale with 3 arguments", funk_callv(f, "scale", 3, (funk_value[]){{.type = FUNK_FLOAT}, {.type = FUNK_INT}, {.type = FUNK_INT}}, &r), r);
   eval(f, "pair :: Int -> (Int, Int)\npair x = (x, x)");
