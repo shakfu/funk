@@ -48,7 +48,7 @@ session([sys.argv[1]], [
     ("f 5\n", "\n5\n" + P),
     ("k :: Int -> Int\n", "not in scope: `k`\n" + P), ("k x = x + 1\n", P), ("k 3\n", "\n4\n" + P),
     ("a = 1\nb = a\n  + 5\nb\n", "6\n" + P),  # a paste
-    ("sum [1,\n", "\n" + M), ("\n", "error"), ("5\n", "\n5\n" + P),
+    ("sum [1,\n", "\n" + M), ("\n", "found end of input\n" + P), ("5\n", "\n5\n" + P),
 ])
 session([sys.argv[2], "--print", "--dirt", "57120", "--cycle", "300"], [
     ('d1 $ s "bd"\n', "s=s:bd"),

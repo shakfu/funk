@@ -38,6 +38,7 @@
 #else
 #include <arpa/inet.h>
 #ifdef __APPLE__
+#include <AudioToolbox/AudioWorkInterval.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
@@ -1087,20 +1088,50 @@ int CheckSim(const char* pluginPath, const char* logPath)
 	return gFailures ? 1 : 0;
 }
 
-// The calling thread as a device's audio thread: on macOS, time-constrained to a block, as
-// Core Audio's IO thread; elsewhere unchanged. A default thread is preempted under load,
-// and the plugin times process() by the clock.
-void AudioThread()
-{
+// The calling thread as a device's audio thread: on macOS, time-constrained to a block and in
+// an audio workgroup, as Core Audio's IO thread; elsewhere unchanged. A default thread is
+// preempted under load, and one outside a workgroup can run for seconds on a slow core.
+class AudioThread {
+public:
 #ifdef __APPLE__
-	mach_timebase_info_data_t tb;
-	mach_timebase_info(&tb);
-	const double block = kBlock / kRate * 1e9 * tb.denom / tb.numer; // mach time units
-	thread_time_constraint_policy_data_t p = {(uint32_t)block, (uint32_t)(block / 2), (uint32_t)block, 1};
-	thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&p,
-	                  THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+	AudioThread()
+	{
+		mach_timebase_info_data_t tb;
+		mach_timebase_info(&tb);
+		block_ = (uint64_t)(kBlock / kRate * 1e9 * tb.denom / tb.numer); // mach time units
+		thread_time_constraint_policy_data_t p = {(uint32_t)block_, (uint32_t)(block_ / 2), (uint32_t)block_, 1};
+		thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&p,
+		                  THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+		group_ = AudioWorkIntervalCreate("test_clap_host", OS_CLOCK_MACH_ABSOLUTE_TIME, nullptr);
+		joined_ = group_ && os_workgroup_join(group_, &token_) == 0;
+		check(joined_, "the audio thread joins a workgroup");
+	}
+	~AudioThread()
+	{
+		if (joined_) os_workgroup_leave(group_, &token_);
+		if (group_) os_release(group_);
+	}
+	// Around each block's work: its deadline is a block away.
+	void begin()
+	{
+		const uint64_t now = mach_absolute_time();
+		if (joined_) (void)os_workgroup_interval_start(group_, now, now + block_, nullptr);
+	}
+	void end()
+	{
+		if (joined_) (void)os_workgroup_interval_finish(group_, nullptr);
+	}
+
+private:
+	uint64_t block_ = 0;
+	os_workgroup_interval_t group_ = nullptr;
+	os_workgroup_join_token_s token_;
+	bool joined_ = false;
+#else
+	void begin() {}
+	void end() {}
 #endif
-}
+};
 
 // Simulator mode with tests/hosts/sim-dirt.fk, for seconds at a device's pace: every step runs,
 // none fails, and the output sounds; with budget, no block is over it (docs/dev/dirt-acceptance.md,
@@ -1117,10 +1148,12 @@ int CheckSimDirt(const char* pluginPath, const char* logPath, double seconds, bo
 	check(plugin->activate(plugin, kRate, 32, kBlock), "activate");
 	Events ev;
 	const auto block = std::chrono::microseconds((long long)(kBlock * 1e6 / kRate));
-	AudioThread();
+	AudioThread thread;
 	auto next = std::chrono::steady_clock::now();
 	for (int b = 0; b < (int)(seconds * kRate / kBlock); ++b) {
+		thread.begin();
 		Process(plugin, ev, -1., false);
+		thread.end();
 		next += block;
 		std::this_thread::sleep_until(next);
 	}

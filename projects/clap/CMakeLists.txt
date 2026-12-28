@@ -91,6 +91,8 @@ target_compile_features(test_clap_host PRIVATE cxx_std_17)
 target_link_libraries(test_clap_host PRIVATE ${CMAKE_DL_LIBS})
 if(WIN32)
     target_link_libraries(test_clap_host PRIVATE ws2_32)
+elseif(APPLE)
+    target_link_libraries(test_clap_host PRIVATE "-framework AudioToolbox") # its audio workgroup
 endif()
 
 # The plugin links libfunk, which carries FUNK_SANITIZE's runtime: macOS wants it in the

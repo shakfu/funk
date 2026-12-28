@@ -3,6 +3,7 @@
    such calls on the audio thread. It renders in odd sizes, and gives voices
    notes, sample triggers with cut groups, and template events with a module
    and an orbit's effect, while this thread replaces graphs and template sets. */
+#define _GNU_SOURCE /* glibc: RTLD_DEFAULT */
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdatomic.h>

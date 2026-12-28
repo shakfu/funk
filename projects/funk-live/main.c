@@ -23,7 +23,7 @@
    renders through hosts/graph alone, never funk. A graph of g.Channels
    plays one channel per output channel, a mono one on all. On the virtual
    clock, the peak over both channels is printed every 250 ms instead. */
-#define _DEFAULT_SOURCE
+#define _GNU_SOURCE /* glibc: asprintf */
 #include <pthread.h>
 #ifdef __APPLE__
 #include <mach/mach.h>
@@ -584,7 +584,7 @@ static void no_sound(const char *key) {
   for (int i = 0; i < nmissing; i++)
     if (!strncmp(missing[i], name, sizeof *missing - 1)) return;
   if (nmissing == 32) return;
-  snprintf(missing[nmissing++], sizeof *missing, "%s", name);
+  snprintf(missing[nmissing++], sizeof *missing, "%.31s", name);
   fprintf(stderr, "funk-live: `dirt` has no sound `%s`: d.superDirt has SuperDirt's synths, as superkick; d.loadSoundFiles adds samples\n", name);
 }
 
