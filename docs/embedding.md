@@ -22,7 +22,7 @@ This installs two CMake packages into `DIR`:
 
 ```cmake
 set(CMAKE_C_STANDARD 11)  # libfunk.h has an anonymous union
-find_package(funk 0.13.0 EXACT REQUIRED)
+find_package(funk 0.14.0 EXACT REQUIRED)
 add_executable(host host.c)
 target_link_libraries(host PRIVATE funk::libfunk)
 target_compile_definitions(host PRIVATE FUNK_MODULE_DIR="${FUNK_MODULE_DIR}")

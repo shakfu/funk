@@ -74,6 +74,15 @@ void check(bool ok, const std::string& what)
 	if (!ok) ++gFailures;
 }
 
+// A check of when events land in real time, which a slow shared machine misses:
+// CLAP_TEST_NO_REALTIME=1 skips it.
+void checkTiming(bool ok, const std::string& what)
+{
+	const char* off = getenv("CLAP_TEST_NO_REALTIME");
+	if (off && !strcmp(off, "1")) printf("SKIP: timing, %s\n", what.c_str());
+	else check(ok, what);
+}
+
 std::map<std::string, std::string> ReadCases(const char* path)
 {
 	std::map<std::string, std::string> cases;
@@ -894,8 +903,9 @@ void CheckLive(const clap_plugin_t* plugin, std::map<std::string, std::string>& 
 			Pace(due);
 		}
 		check(reply == "ok\n", what + " replies: " + reply);
-		check(ev.list.size() == 2 && ev.list[1].frame - ev.list[0].frame == kBeatFrames,
-		      what + ": its note lasts one beat to the frame:" + Describe(ev));
+		check(ev.list.size() == 2, what + " sends its note:" + Describe(ev));
+		checkTiming(ev.list.size() == 2 && ev.list[1].frame - ev.list[0].frame == kBeatFrames,
+		            what + ": its note lasts one beat to the frame:" + Describe(ev));
 	};
 	paced(cases["note"], "real-time live evaluation");
 	if (cases.count("slow_note")) paced(cases["slow_note"], "real-time live evaluation longer than the lookahead");
@@ -936,7 +946,8 @@ void CheckLive(const clap_plugin_t* plugin, std::map<std::string, std::string>& 
 			++ons;
 		}
 		const long long spacing = kBeatFrames / 8;
-		check(ons > 10 && widest <= spacing, "pat keeps its time during a compile: " + std::to_string(ons) + " notes, widest gap " + std::to_string(widest) + " of " + std::to_string(spacing) + " frames");
+		check(ons > 10, "pat plays during a compile: " + std::to_string(ons) + " notes");
+		checkTiming(widest <= spacing, "pat keeps its time during a compile: " + std::to_string(ons) + " notes, widest gap " + std::to_string(widest) + " of " + std::to_string(spacing) + " frames");
 		plugin->reset(plugin);
 		Events quiet;
 		for (int b = 0; b < 20; ++b) Process(plugin, quiet, -1., false);

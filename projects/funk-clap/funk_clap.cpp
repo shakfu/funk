@@ -535,6 +535,12 @@ public:
 			for (double a = 0.; a < kCycleMs && !midi_clock_cancelled(); a += kWindowMs) {
 				if ((once || pat) && !query("stepOnce", a, a + kWindowMs, from, &last, out)) break;
 				if (slotsClip && !query("slots", a, a + kWindowMs, from, &last, out)) break;
+				// Live, what is due and known is sent between windows: all of them can outlast the lookahead.
+				if (!live_) continue;
+				midi_clock_catch_up();
+				const double known = from + a + kWindowMs;
+				double t;
+				if (nextWake(&t) && t <= midi_clock_ms() && (looping_ ? t + kWindowMs <= known : t < known)) resume(t, out);
 			}
 			// The clock restarts at each clip, so `once` patterns would never expire.
 			if (slotsClip) s.call([] { funk_stream_expire_firsts(); }, &out, false);

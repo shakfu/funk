@@ -16,7 +16,7 @@ Generated C speed reached its target: geometric mean 1.18x C on the core suite, 
 
 - [ ] Review the licence before a public binary: `lib/kernels.fk`, `control.fk`, `pattern.fk` and `synthdefs.fk` hold ports of GPL sources. MIT until then (decided 2026-12-28).
 
-- [ ] Run `.github/workflows/release.yml` by hand on GitHub once; its Intel macOS and Linux arm64 rows have not run.
+- [ ] Run `.github/workflows/release.yml` by hand again: on 2026-12-28 all but Intel macOS built. GitHub's Intel machine misses the plugin's real-time checks, which that row now skips (`CLAP_TEST_NO_REALTIME`).
 
 - [ ] Sign and notarize the macOS programs and plugin.
 

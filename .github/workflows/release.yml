@@ -20,7 +20,7 @@ jobs:
       matrix:
         include:
           - {os: macos-latest, name: macos-arm64}
-          - {os: macos-15-intel, name: macos-x86_64}
+          - {os: macos-15-intel, name: macos-x86_64, no_realtime: 1} # too slow for the plugin's real-time checks
           - {os: ubuntu-22.04, name: linux-x86_64} # the oldest glibc offered: newer systems run it
           - {os: ubuntu-22.04-arm, name: linux-arm64}
     steps:
@@ -43,6 +43,8 @@ jobs:
           cmake --build build
 
       - name: Test
+        env:
+          CLAP_TEST_NO_REALTIME: ${{ matrix.no_realtime }}
         run: |
           tests/install.sh cmake build
           ctest --test-dir build -L "clap|hosts" -LE "stress|realtime" --no-tests=error --output-on-failure

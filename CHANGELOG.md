@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-28
+
 ### Added
 
 - Type synonyms, `type Pair a = (a, a)`, exported and imported as types are. A synonym may name a type constructor alone: `type Opt = Maybe`. `newtype` is `data` with one field, checked; it keeps `data`'s run-time cost.
@@ -57,6 +59,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A `let` or `where` value whose evaluation can act no longer generalizes, as in ML's value restriction. `let a = newArray 2 nullPtr` gave `a :: Array (Ptr a)`, so one array could be written at `Ptr Int` and read at `Ptr Float`, or written at `Float` and read at `Int`. Such a binding with a polymorphic signature is an error.
 
 ### Fixed
+
+- In the plugin's Live mode, a pattern evaluated on a busy machine could start late, its first note cut short. All 200 windows of its cycle were queried before any note was sent, which could outlast the 50 ms lookahead. Each due note is now sent between windows.
 
 - `:l` may load a file with classes or instances again. The second load failed with "class `Big` is already defined". A class whose source is unchanged is kept, unless it has default methods; otherwise the new one replaces it, as a redefined `data` does. Functions specialized before an instance was replaced are specialized again.
 
