@@ -82,6 +82,7 @@ typedef enum {
   T_CASE, T_OF, T_LET, T_IN, T_WHERE, T_IF, T_THEN, T_ELSE, T_DATA, T_DERIVING,
   T_INFIXL, T_INFIXR, T_INFIX, T_CLASS, T_INSTANCE, T_DO, T_LARROW,
   T_FIELD, /* .name directly after a token: field access or qualified name */
+  T_AT,
 } TokKind;
 
 typedef struct {
@@ -125,7 +126,8 @@ typedef struct {
   int line, col;
 } Sig;
 
-enum { P_VAR, P_WILD, P_INT, P_CHAR, P_CON, P_STR }; /* P_STR: name holds ival bytes */
+enum { P_VAR, P_WILD, P_INT, P_CHAR, P_CON, P_STR, P_AS }; /* P_STR: name holds ival bytes; P_AS: name@args[0] */
+#define PAT_BINDS(p) ((p)->k == P_VAR || (p)->k == P_AS)
 struct Pat {
   int k, line, col;
   const char *name; /* variable or constructor */
@@ -261,6 +263,7 @@ typedef struct {
   int ndef;
   Bind **defs; /* default methods */
   int line, col;
+  const char *text; /* source, without comments */
 } ClassDecl;
 
 typedef struct {
@@ -295,6 +298,16 @@ typedef struct {
   StructField *fields;
   int nf, line, col;
 } StructDecl;
+
+/* type name params = body; busy while its body is searched for a cycle */
+typedef struct {
+  const char *name;
+  int np;
+  const char **params;
+  TypeExpr *body;
+  int line, col;
+  bool busy;
+} SynDecl;
 
 /* An import or export list's item: x, (op), T, T(..) or T(A, B) (modules.md). */
 typedef struct {
@@ -336,6 +349,8 @@ typedef struct {
   int nlibs;
   StructDecl **structs;
   int nstructs;
+  SynDecl **syns;
+  int nsyns;
 } Module;
 
 Module *parse_module(const char *src, size_t len);
@@ -411,6 +426,8 @@ typedef struct {
   Type **mtypes; /* method types over `var`, a generic variable in this class */
   Type *var;
   int con; /* dictionary constructor */
+  const char *key;  /* names its globals: C, or C#2 for a session's second C */
+  const char *text; /* its source, to tell a reload from a change */
 } ClassDef;
 
 typedef struct {
@@ -420,13 +437,14 @@ typedef struct {
   Type **vars; /* generic head variables; vars[i]->cls is the context */
   int dict;    /* global holding the dictionary or the function building it */
   int line, col;
+  bool session; /* the program's or a REPL input's: a later input may replace it */
 } InstDef;
 
 /* What a chunk adds to the session, to undo on an error (check.c). */
 typedef struct {
   int undo, globals, condefs, tydefs, classes, insts, cstructs;
   uint64_t num_bit, float_bit, string_bit;
-  int num_class, float_class, string_class, exports, lambdas;
+  int num_class, float_class, string_class, exports, lambdas, clones_from;
 } ChunkMark;
 ChunkMark chunk_mark(void);
 void chunk_undo(const ChunkMark *k);
@@ -523,6 +541,7 @@ typedef struct {
   bool interactive; /* a funk_eval input: top-level values generalize, as at GHCi's prompt */
   int chunk_globals; /* globals before the chunk being compiled */
   Strs sealed_types, hidden_types; /* prefix.T: fields not exported; the type not exported at all */
+  int clones_from; /* globals before it are not reused as clones: an instance was replaced */
   const char *cur_module; /* the module being checked: its prefix, or NULL for the program */
   Strs ffi_libs; /* libraries named by `foreign library`, in all chunks so far */
   Strs ffi_cc_args; /* -I, -l and -L given to funk run or repl */

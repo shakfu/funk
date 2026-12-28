@@ -1,0 +1,3 @@
+-- expect: a newtype has one constructor with one field; use `data` for `T`
+newtype T = A Int Int
+main = print 1

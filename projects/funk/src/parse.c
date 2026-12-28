@@ -14,7 +14,7 @@
 
 typedef struct { Token *t; int n, pos; bool named; } P; /* named: a type here may name its parameters */
 
-enum { D_CLAUSE, D_PATBIND, D_SIG, D_DATA, D_FIXITY, D_CLASS, D_INST, D_FOREIGN, D_LIBRARY, D_STRUCT };
+enum { D_CLAUSE, D_PATBIND, D_SIG, D_DATA, D_FIXITY, D_CLASS, D_INST, D_FOREIGN, D_LIBRARY, D_STRUCT, D_SYN };
 typedef struct {
   int k, line, col;
   const char *name;
@@ -30,6 +30,7 @@ typedef struct {
   InstDecl *inst;
   ForeignDecl *ffi; /* D_FOREIGN */
   StructDecl *st;   /* D_STRUCT */
+  SynDecl *syn;     /* D_SYN */
   const char *lib;  /* D_LIBRARY */
 } Decl;
 typedef VEC(Decl) Decls;
@@ -396,6 +397,8 @@ static TypeExpr *parse_btype(P *p) {
   Token *t = cur(p);
   TypeExpr *head = parse_atype(p);
   if (!atype_start(p)) return head;
+  if (head->k == TE_VAR && !strcmp(head->name, "forall")) cerror(t->line, t->col, "`forall` is not supported: a signature's type variables are general without it");
+  if (head->k == TE_VAR) cerror(t->line, t->col, "type variable `%s` is applied to a type; higher-kinded types, as in `Functor f`, are not supported", head->name);
   if (head->k != TE_CON || head->n) cerror(t->line, t->col, "only type constructors can be applied");
   VEC(TypeExpr *) args = {0};
   while (atype_start(p)) VPUSH(args, parse_atype(p));
@@ -480,7 +483,16 @@ static Sig *parse_sig(P *p) {
 
 /* -------------------------------------------------------------- patterns */
 
+/* `!x` or `~x`, with a space before and none after, as Haskell marks a pattern. */
+static void no_mark(P *p, int off) {
+  Token *t = ahead(p, off), *n = ahead(p, off + 1);
+  if (t->k != T_VARSYM || t->s[1] || n->text != t->text_end || p->pos + off == 0 || t->text == t[-1].text_end) return;
+  if (t->s[0] == '!') cerror(t->line, t->col, "evaluation is strict, so `!` is not needed; remove it");
+  if (t->s[0] == '~') cerror(t->line, t->col, "lazy patterns, `~p`, are not supported");
+}
+
 static bool apat_start(P *p) {
+  no_mark(p, 0);
   switch (cur(p)->k) {
   case T_VARID: case T_CONID: case T_UNDERSCORE: case T_INT: case T_CHAR:
   case T_STRING: case T_LPAREN: case T_LBRACKET: return true;
@@ -503,6 +515,12 @@ static Pat *parse_apat(P *p) {
     next(p);
     Pat *pt = mkpat(P_VAR, t->line, t->col);
     pt->name = t->s;
+    if (accept(p, T_AT)) {
+      pt->k = P_AS;
+      pt->n = 1;
+      pt->args = xmalloc(sizeof *pt->args);
+      pt->args[0] = parse_apat(p);
+    }
     return pt;
   }
   case T_UNDERSCORE: next(p); return mkpat(P_WILD, t->line, t->col);
@@ -661,24 +679,107 @@ static Expr *parse_paren(P *p) {
   return mkapp(mkcon(tuple_name(el.n), lp->line, lp->col), el.n, el.a);
 }
 
+/* The end of a range and its `]`. */
+static Expr *range_end(P *p) {
+  if (is(p, T_RBRACKET))
+    cerror(cur(p)->line, cur(p)->col, "a range needs an end, as `[1 .. 10]`: lists are strict, so an infinite one would never finish");
+  Expr *last = parse_expr(p);
+  expect(p, T_RBRACKET, NULL);
+  return last;
+}
+
+static void *copy_mem(const void *s, size_t n) { return memcpy(xmalloc(n), s, n); }
+
+/* A prelude function that no local name shadows. */
+static Expr *mkprelude(const char *name, int line, int col) {
+  Expr *e = mkvar(name, line, col);
+  e->global_ref = true;
+  return e;
+}
+
+/* A statement: `p <- e`, an expression (pat NULL), or `let decls`
+   (e NULL). */
+typedef struct { Expr *e; Pat *pat; Binds let; int line, col; } Stmt;
+typedef VEC(Stmt) Stmts;
+static bool bind_stmt(P *p);
+static Stmt parse_stmt(P *p);
+
+/* Does p match every value? */
+static bool sure_pat(Pat *p) {
+  if (p->k == P_CON && p->name[0] != '(') return false;
+  if (p->k != P_VAR && p->k != P_WILD && p->k != P_CON && p->k != P_AS) return false;
+  for (int i = 0; i < p->n; i++)
+    if (!sure_pat(p->args[i])) return false;
+  return true;
+}
+
+/* \p -> body, for a p that matches every value. */
+static Expr *pat_lambda(Pat *p, Expr *body) {
+  Pat *ps[1] = {p}, **pp = copy_mem(ps, sizeof ps);
+  Rhs r = simple_rhs(body);
+  return match_lambda(1, 1, &pp, &r, p->line, p->col);
+}
+
+/* [body | qs[i ..]]. Guards right after a generator filter its list, and the
+   last generator maps, so that fusion removes the lists (fusion.md). */
+static Expr *comp_from(Stmts *qs, bool *gen, int i, Expr *body, int line, int col) {
+  if (i == qs->n) return app2(mkcon(":", line, col), body, mkcon("[]", line, col));
+  Stmt *s = &qs->a[i];
+  if (!s->e) {
+    Expr *rest = comp_from(qs, gen, i + 1, body, line, col);
+    if (!s->let.n) return rest;
+    Expr *e = mk(E_LET, s->line, s->col);
+    e->g.b = s->let.a;
+    e->g.n = s->let.n;
+    e->body = rest;
+    return e;
+  }
+  if (!gen[i]) return mkif(s->e, comp_from(qs, gen, i + 1, body, line, col), mkcon("[]", line, col));
+  Expr *l = s->e;
+  if (!sure_pat(s->pat)) { /* elements that do not match are skipped */
+    const char *x = fresh("a"), **ps = copy_mem(&x, sizeof x);
+    Pat **p1 = copy_mem(&s->pat, sizeof s->pat), *wild = mkpat(P_WILD, s->line, s->col), **p2 = copy_mem(&wild, sizeof wild);
+    Alt *as[2] = {mkalt(1, p1, simple_rhs(comp_from(qs, gen, i + 1, body, line, col))), mkalt(1, p2, simple_rhs(mkcon("[]", line, col)))};
+    Expr *v = mkvar(x, s->line, s->col);
+    Expr *c = mkcase(1, copy_mem(&v, sizeof v), 2, copy_mem(as, sizeof as), s->line, s->col);
+    return app2(mkprelude("concatMap", line, col), mklam(1, ps, c, s->line, s->col), l);
+  }
+  for (i++; i < qs->n && qs->a[i].e && !gen[i]; i++) l = app2(mkprelude("filter", line, col), pat_lambda(pat_clone(s->pat), qs->a[i].e), l);
+  if (i < qs->n) return app2(mkprelude("concatMap", line, col), pat_lambda(s->pat, comp_from(qs, gen, i, body, line, col)), l);
+  if (body->k == E_VAR && s->pat->k == P_VAR && body->name == s->pat->name) return l;
+  return app2(mkprelude("map", line, col), pat_lambda(s->pat, body), l);
+}
+
+/* After `[body |`. */
+static Expr *comprehension(P *p, Expr *body, int line, int col) {
+  Stmts qs = {0};
+  VEC(bool) gen = {0};
+  do {
+    VPUSH(gen, bind_stmt(p));
+    VPUSH(qs, parse_stmt(p));
+  } while (accept(p, T_COMMA));
+  if (is(p, T_BAR)) cerror(cur(p)->line, cur(p)->col, "parallel list comprehensions are not supported; use `zip`");
+  expect(p, T_RBRACKET, "',' or ']'");
+  return comp_from(&qs, gen.a, 0, body, line, col);
+}
+
 static Expr *parse_list(P *p) {
   Token *lb = expect(p, T_LBRACKET, NULL);
   int line = lb->line, col = lb->col;
   if (accept(p, T_RBRACKET)) return mkcon("[]", line, col);
   Expr *first = parse_expr(p);
   if (accept(p, T_DOTDOT)) {
-    Expr *last = parse_expr(p);
-    expect(p, T_RBRACKET, NULL);
-    return app2(mkvar("enumFromTo", line, col), first, last);
+    Expr *last = range_end(p);
+    return app2(mkprelude("enumFromTo", line, col), first, last);
   }
+  if (accept(p, T_BAR)) return comprehension(p, first, line, col);
   VEC(Expr *) el = {0};
   VPUSH(el, first);
   while (accept(p, T_COMMA)) {
     VPUSH(el, parse_expr(p));
     if (el.n == 2 && accept(p, T_DOTDOT)) {
-      Expr *last = parse_expr(p);
-      expect(p, T_RBRACKET, NULL);
-      return mkapp(mkvar("enumFromThenTo", line, col), 3, (Expr *[]){el.a[0], el.a[1], last});
+      Expr *last = range_end(p);
+      return mkapp(mkprelude("enumFromThenTo", line, col), 3, (Expr *[]){el.a[0], el.a[1], last});
     }
   }
   expect(p, T_RBRACKET, "',' or ']'");
@@ -829,10 +930,6 @@ static Rhs parse_rhs(P *p, TokKind sep, bool allow_where) {
     }                                                                          \
   } while (0)
 
-/* A statement: `p <- e`, an expression (pat NULL), or `let decls`
-   (e NULL). */
-typedef struct { Expr *e; Pat *pat; Binds let; int line, col; } Stmt;
-
 /* Does the statement at the cursor contain `<-` outside brackets? */
 static bool bind_stmt(P *p) {
   for (int i = 0, depth = 0;; i++) {
@@ -841,7 +938,7 @@ static bool bind_stmt(P *p) {
     case T_RPAREN: case T_RBRACKET: case T_RBRACE: case T_VRBRACE:
       if (--depth < 0) return false;
       break;
-    case T_SEMI: if (!depth) return false; break;
+    case T_SEMI: case T_COMMA: if (!depth) return false; break;
     case T_LARROW: if (!depth) return true; break;
     case T_EOF: return false;
     default: break;
@@ -913,6 +1010,7 @@ static Expr *parse_exp10(P *p) {
   if (accept(p, T_LAMBDA)) {
     VEC(Pat *) ps = {0};
     while (apat_start(p)) VPUSH(ps, parse_apat(p));
+    if (!ps.n && is(p, T_CASE)) cerror(cur(p)->line, cur(p)->col, "`\\case` is not supported; write `\\x -> case x of`");
     if (!ps.n) unexpected(p, "a lambda parameter");
     expect(p, T_ARROW, NULL);
     Rhs r = simple_rhs(parse_expr(p));
@@ -932,6 +1030,7 @@ static Expr *parse_exp10(P *p) {
   }
   if (accept(p, T_DO)) return parse_do(p, t);
   if (accept(p, T_IF)) {
+    if (is(p, T_BAR)) cerror(cur(p)->line, cur(p)->col, "`if |` (multi-way if) is not supported; use guards, or `case () of _ | ...`");
     Expr *c = parse_expr(p);
     accept(p, T_SEMI);
     expect(p, T_THEN, NULL);
@@ -1013,8 +1112,9 @@ static Expr *parse_expr(P *p) {
 
 /* ---------------------------------------------------------- declarations */
 
+/* At `data`, or `newtype`, which is `data` with one field. */
 static DataDecl *parse_data(P *p) {
-  Token *t = expect(p, T_DATA, NULL);
+  Token *t = next(p);
   DataDecl *d = NEW(DataDecl);
   d->line = t->line;
   d->col = t->col;
@@ -1023,6 +1123,7 @@ static DataDecl *parse_data(P *p) {
   while (is(p, T_VARID)) VPUSH(ps, next(p)->s);
   d->np = ps.n;
   d->params = ps.a;
+  if (is(p, T_WHERE)) cerror(cur(p)->line, cur(p)->col, "`data ... where` (GADT syntax) is not supported; write `data %s = A Int | B`", d->name);
   if (!is(p, T_EQ)) return d; /* opaque: no values, for `Ptr Db` in foreign imports */
   expect(p, T_EQ, NULL);
   VEC(ConDecl) cs = {0};
@@ -1045,6 +1146,7 @@ static DataDecl *parse_data(P *p) {
       cd.labels = ls.n ? ls.a : NULL;
     }
     while (!cd.labels && atype_start(p)) VPUSH(fs, parse_atype(p));
+    no_mark(p, 0);
     cd.nfields = fs.n;
     cd.fields = fs.a;
     VPUSH(cs, cd);
@@ -1261,6 +1363,7 @@ char *builtin_instances_src(void) {
 
 /* class [ctx =>] C a where { sigs; default methods } */
 static ClassDecl *parse_class(P *p) {
+  int first = p->pos;
   Token *t = next(p);
   ClassDecl *c = NEW(ClassDecl);
   c->line = t->line;
@@ -1274,6 +1377,7 @@ static ClassDecl *parse_class(P *p) {
     if (h->ctx[i] != c->var) cerror(h->line, h->col, "a superclass must constrain `%s`", c->var);
   c->nsup = h->nctx;
   c->sups = h->ctx_cls;
+  c->text = intern(tokens_text(p, first));
   if (!accept(p, T_WHERE)) return c;
   Decls ds = {0}, defs = {0};
   BLOCK(p, parse_decl(p, &ds, false));
@@ -1301,6 +1405,7 @@ static ClassDecl *parse_class(P *p) {
   c->sigs = sigs.a;
   c->ndef = bs.n;
   c->defs = bs.a;
+  c->text = intern(tokens_text(p, first));
   return c;
 }
 
@@ -1422,6 +1527,23 @@ static void parse_foreign(P *p, Decl *d) {
   d->ffi = f;
 }
 
+/* `type T` and `newtype T`: keywords only here. */
+static bool syn_start(Token *t) { return t[0].k == T_VARID && !strcmp(t[0].s, "type") && t[1].k == T_CONID; }
+static bool newtype_start(Token *t) { return t[0].k == T_VARID && !strcmp(t[0].s, "newtype") && t[1].k == T_CONID; }
+
+static SynDecl *parse_syn(P *p) {
+  Token *t = next(p);
+  SynDecl *s = NEW(SynDecl);
+  *s = (SynDecl){.name = next(p)->s, .line = t->line, .col = t->col};
+  Names ps = {0};
+  while (is(p, T_VARID)) VPUSH(ps, next(p)->s);
+  s->np = ps.n;
+  s->params = ps.a;
+  expect(p, T_EQ, NULL);
+  s->body = parse_type(p);
+  return s;
+}
+
 static void parse_decl(P *p, Decls *out, bool top) {
   Token *t = cur(p);
   Decl d = {0};
@@ -1432,10 +1554,20 @@ static void parse_decl(P *p, Decls *out, bool top) {
     VPUSH(*out, d);
     return;
   }
-  if (t->k == T_DATA) {
+  if (syn_start(t)) {
+    if (!top) cerror(t->line, t->col, "type synonyms are only allowed at top level");
+    d.k = D_SYN;
+    d.syn = parse_syn(p);
+    VPUSH(*out, d);
+    return;
+  }
+  bool nt = newtype_start(t);
+  if (t->k == T_DATA || nt) {
     if (!top) cerror(t->line, t->col, "data declarations are only allowed at top level");
     d.k = D_DATA;
     d.data = parse_data(p);
+    if (nt && (d.data->nc != 1 || d.data->cons[0].nfields != 1))
+      cerror(t->line, t->col, "a newtype has one constructor with one field; use `data` for `%s`", d.data->name);
     VPUSH(*out, d);
     derive(d.data, out);
     return;
@@ -1481,6 +1613,7 @@ static void parse_decl(P *p, Decls *out, bool top) {
     return;
   }
   VEC(Pat *) ps = {0};
+  if (t->k == T_VARID) no_mark(p, 1);
   if (t->k == T_LPAREN && op_len(p, 1) == 1 && ahead(p, 2)->k == T_RPAREN) {
     next(p);
     d.name = take_op(p)->s;
@@ -1490,7 +1623,7 @@ static void parse_decl(P *p, Decls *out, bool top) {
     VPUSH(ps, parse_apat(p)); /* x op y = ... */
     d.name = take_op(p)->s;
     VPUSH(ps, parse_lpat(p));
-  } else if (t->k == T_VARID) {
+  } else if (t->k == T_VARID && ahead(p, 1)->k != T_AT) {
     next(p);
     d.name = t->s;
     while (apat_start(p)) VPUSH(ps, parse_apat(p));
@@ -1533,7 +1666,7 @@ static Bind *mkbind(const char *name, Expr *e, int line, int col) {
 }
 
 static void pat_vars(Pat *p, Pats *out) {
-  if (p->k == P_VAR) VPUSH(*out, p);
+  if (PAT_BINDS(p)) VPUSH(*out, p);
   for (int i = 0; i < p->n; i++) pat_vars(p->args[i], out);
 }
 
@@ -1577,7 +1710,7 @@ static void build_binds(Decls *ds, Binds *out, Datas *datas) {
       i++;
       continue;
     }
-    if (d->k == D_SIG || d->k == D_FIXITY || d->k == D_CLASS || d->k == D_INST || d->k == D_FOREIGN || d->k == D_LIBRARY || d->k == D_STRUCT) {
+    if (d->k == D_SIG || d->k == D_FIXITY || d->k == D_CLASS || d->k == D_INST || d->k == D_FOREIGN || d->k == D_LIBRARY || d->k == D_STRUCT || d->k == D_SYN) {
       i++;
       continue;
     }
@@ -1871,8 +2004,10 @@ void parse_finish(Module *m) {
   VEC(ForeignDecl *) fs = {0};
   VEC(const char *) libs = {0};
   VEC(StructDecl *) sts = {0};
+  VEC(SynDecl *) syns = {0};
   for (int i = 0; i < ds.n; i++) {
     if (ds.a[i].k == D_STRUCT) VPUSH(sts, ds.a[i].st);
+    if (ds.a[i].k == D_SYN) VPUSH(syns, ds.a[i].syn);
     if (ds.a[i].k == D_CLASS) VPUSH(cs, ds.a[i].cls);
     if (ds.a[i].k == D_INST) VPUSH(is, ds.a[i].inst);
     if (ds.a[i].k == D_FOREIGN) VPUSH(fs, ds.a[i].ffi);
@@ -1884,6 +2019,8 @@ void parse_finish(Module *m) {
   m->nlibs = libs.n;
   m->structs = sts.a;
   m->nstructs = sts.n;
+  m->syns = syns.a;
+  m->nsyns = syns.n;
   m->classes = cs.a;
   m->ncl = cs.n;
   m->insts = is.a;
@@ -1908,7 +2045,7 @@ Sig *parse_sig_text(const char *src) {
   return s;
 }
 
-/* REPL: input is a declaration if it starts with `data` or has `=` at
+/* REPL: input is a declaration if it starts with `data`, `type` or the like, or has `=` at
    bracket depth 0 before any expression keyword. */
 static bool decl_tokens(Token *t, int n);
 
@@ -1930,7 +2067,7 @@ static bool annotated_var(Token *t, int n) {
 
 static bool decl_tokens(Token *t, int n) {
   if (annotated_var(t, n)) return false;
-  if (t[0].k == T_DATA || t[0].k == T_CLASS || t[0].k == T_INSTANCE || t[0].k == T_INFIXL || t[0].k == T_INFIXR || t[0].k == T_INFIX || (n > 1 && foreign_start(t)) || sig_start(&(P){t, n, 0, false}))
+  if ((n > 1 && (syn_start(t) || newtype_start(t))) || t[0].k == T_DATA || t[0].k == T_CLASS || t[0].k == T_INSTANCE || t[0].k == T_INFIXL || t[0].k == T_INFIXR || t[0].k == T_INFIX || (n > 1 && foreign_start(t)) || sig_start(&(P){t, n, 0, false}))
     return true;
   int depth = 0;
   for (int i = 0; i < n; i++) {

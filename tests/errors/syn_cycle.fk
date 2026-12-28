@@ -1,0 +1,4 @@
+-- expect: the type synonym `A` refers to itself
+type A = [B]
+type B = (A, Int)
+main = print 1

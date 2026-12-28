@@ -1,0 +1,4 @@
+-- expect: higher-kinded types, as in `Functor f`, are not supported
+class Functor f where
+  fmap :: (a -> b) -> f a -> f b
+main = print 1

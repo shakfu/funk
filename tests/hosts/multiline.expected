@@ -1,0 +1,6 @@
+  100.000 dirt /dirt/play _id_=s:1 cps=f:3f000000 cycle=f:00000000 delta=f:3f800000 gain=f:3f4ccccd orbit=i:0 s=s:bd
+  100.000 dirt /dirt/play _id_=s:2 cps=f:3f000000 cycle=f:00000000 delta=f:40000000 orbit=i:1 s=s:sn
+  100.000 dirt /dirt/play _id_=s:2 cps=f:3f000000 cycle=f:00000000 delta=f:40000000 orbit=i:1 s=s:cp
+ 1100.000 dirt /dirt/play _id_=s:1 cps=f:3f000000 cycle=f:3f000000 delta=f:3f800000 gain=f:3f4ccccd orbit=i:0 s=s:bd
+ 2100.000 dirt /dirt/play _id_=s:1 cps=f:3f000000 cycle=f:3f800000 delta=f:40000000 gain=f:3f000000 orbit=i:0 s=s:hh
+ 2100.000 dirt /dirt/play _id_=s:2 cps=f:3f000000 cycle=f:3f800000 delta=f:40000000 gain=f:3f99999a orbit=i:1 s=s:sn

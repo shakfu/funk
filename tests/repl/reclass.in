@@ -1,0 +1,97 @@
+class Big a where big :: a -> Int
+instance Big Int where big n = n * 2
+twice :: Big a => a -> Int; twice x = big x * 2
+twice (3 :: Int)
+instance Big Int where big n = n + 1
+big (3 :: Int)
+twice (3 :: Int)
+class Big a where { big :: a -> String; other :: a -> Int }
+instance Big Int where { big n = "n" ++ show n; other n = n }
+big (5 :: Int)
+twice (3 :: Int)
+twice (4 :: Int)
+instance Big Bool where { big n = "b" }
+big True
+instance Show Int where show n = "x"
+class Show a where show :: a -> Int
+data C = R | G deriving (Eq, Show)
+instance Ord C where compare a b = if a == b then EQ else if a == R then LT else GT
+sort [G, R, G]
+instance Ord C where compare a b = if a == b then EQ else if a == G then LT else GT
+sort [G, R, G]
+:l tests/repl/reclass.fk
+r
+:l tests/repl/reclass.fk
+r
+big (Sq 1)
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+:l tests/repl/reclass.fk
+r

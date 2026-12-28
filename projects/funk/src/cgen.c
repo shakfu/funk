@@ -566,7 +566,7 @@ static const char *af_group(Group *g, Lambda *L) {
 }
 
 static bool af_pat(Pat *p) {
-  return p->k == P_VAR || p->k == P_WILD || p->k == P_INT || p->k == P_CHAR || (p->k == P_CON && !p->n);
+  return p->k == P_VAR || p->k == P_WILD || p->k == P_INT || p->k == P_CHAR || (p->k == P_CON && !p->n) || (p->k == P_AS && af_pat(p->args[0]));
 }
 
 static const char *af_expr(Expr *e, Lambda *L, bool tail) { /* tail: a self call here is a loop */
@@ -691,6 +691,7 @@ static void pat_cond(SB *cond, Pat *p, const char *path, Rep r) {
   switch (p->k) {
   case P_VAR:
   case P_WILD: return;
+  case P_AS: pat_cond(cond, p->args[0], path, r); return;
   case P_INT:
     if (r == R_I) sb_printf(cond, " && %s == %lldLL", path, p->ival);
     else if (r == R_F) sb_printf(cond, " && %s == %lld.0", path, p->ival);
@@ -720,7 +721,8 @@ static void pat_cond(SB *cond, Pat *p, const char *path, Rep r) {
 }
 
 static void pat_bind(CG *c, Pat *p, const char *path, Rep r) {
-  if (p->k == P_VAR) sb_printf(c->out, "  l%d = %s;\n", p->slot, conv(tv(path, r), c->slot[p->slot]));
+  if (PAT_BINDS(p)) sb_printf(c->out, "  l%d = %s;\n", p->slot, conv(tv(path, r), c->slot[p->slot]));
+  if (p->k == P_AS) pat_bind(c, p->args[0], path, r);
   for (int i = 0; p->k == P_CON && r == R_V && i < p->n; i++) {
     TV f = field_read(p->con, i, path);
     pat_bind(c, p->args[i], f.s, f.r);
@@ -1072,7 +1074,7 @@ static void cg_tail(CG *c, Expr *e) {
 static void slots_expr(Rep *s, Expr *e);
 
 static void slots_pat(Rep *s, Pat *p) {
-  if (p->k == P_VAR) s[p->slot] = rep_of(p->ty);
+  if (PAT_BINDS(p)) s[p->slot] = rep_of(p->ty);
   for (int i = 0; i < p->n; i++) slots_pat(s, p->args[i]);
 }
 

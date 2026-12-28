@@ -1,0 +1,3 @@
+-- expect: unknown type `Foo`
+type A = Foo
+main = print 1

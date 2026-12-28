@@ -192,7 +192,23 @@ In order:
 
 ~~Acceptance test, planned 2026-11-15 ([dirt-acceptance.md](dirt-acceptance.md)): the 22 patches of [patch-port.md](patch-port.md) through `d.superDirt` match SuperDirt's scsynth render within a stated bound; a dense `dirt` set in the headless plugin host has no block over budget and no allocation; funk's render CPU against scsynth's on the same events.~~ Passed 2026-11-19: 3,095 events in 18 patches match scsynth with error 0; the dense set has no block over budget and no allocation, on a quiet machine; funk's CPU is 1.05x to 4.6x scsynth's, accepted; and a REAPER set by ear. Open: T3, R6, L7, `showAll` and the Linux run. R1 in the plugin was done 2026-11-24.
 
-## 0.14+ -- possible language growth
+## 0.14 -- a release a stranger can use
+
+From the review of 2026-12-28: what stops a new user in the first hour. Built 2026-12-28, not released:
+
+- inputs of several lines, and `funk-live --watch FILE`;
+
+- installations that can be moved, `make install` for all of it, and release archives from CI ([release.yml](../../.github/workflows/release.yml));
+
+- `type`, `newtype`, as-patterns, list comprehensions, and errors that name the Haskell features funk lacks;
+
+- a README that says what funk is for.
+
+Acceptance test: on a machine without the repository or a C compiler, unpack the archive, and `funk-live --audio --watch` plays the README's set.
+
+Open before a tag: the licence review. The repository stays MIT until then (decided 2026-12-28).
+
+## 0.15+ -- possible language growth
 
 No milestone is set. The product is the language, compiler, runtime and libfunk; the plugin and funk-live demonstrate them ([261123-status.md](261123-status.md#gaps-in-the-plan)).
 
@@ -203,10 +219,6 @@ Larger changes, each needing its own design note in `docs/dev/` first.
 - Type classes phase 2: kinds and higher-kinded classes (`Functor`, `Foldable`), if 0.11 did not need them.
 
 - Phase 3: existential types, for lists of mixed instances.
-
-- List comprehensions.
-
-- `type` synonyms and as-patterns, if 0.11 did not need them.
 
 ## Open questions
 

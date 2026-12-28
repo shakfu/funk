@@ -758,7 +758,7 @@ bool funk_eval(funk *f, const char *src, const char *name, char **shown) {
   bool ok = false;
   int decl = is_decl_caught(src, len);
   Chunk c;
-  const char *s = src + strspn(src, " \t");
+  const char *s = src + strspn(src, " \t\n");
   if (!strncmp(s, "import", 6) && (s[6] == ' ' || s[6] == '\t')) { /* modules.md, phase 3 */
     Module *m = begin_caught(src, len);
     if (m && prepare_caught(m, name)) {

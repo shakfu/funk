@@ -1,0 +1,6 @@
+class Big a where
+  big :: a -> Int
+data Sq = Sq Int deriving Show
+instance Big Sq where big (Sq n) = n
+instance Big Int where big n = n * 2
+r = big (Sq 3) + big (4 :: Int)

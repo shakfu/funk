@@ -62,6 +62,8 @@ typedef struct { Type *t, *link; int level; uint64_t cls; } TyTrail; /* a variab
 /* check.c's state, one per session (embedding.md, phase 2) */
 typedef struct {
   Map gmap, cmap, tmap, clsmap; /* tmap: a type's name as written, and a redefinition's internal one */
+  Map synmap; /* a type synonym's name to its index in syns */
+  VEC(SynDecl *) syns;
   bool type_keys; /* type_key is printing */
   int level;
   int tvid;
@@ -258,7 +260,7 @@ static uint64_t minimal(uint64_t m) {
 }
 
 InstDef *find_inst(int cls, const char *tycon) {
-  for (int i = 0; i < CS->insts.n; i++)
+  for (int i = CS->insts.n; i-- > 0;) /* the last: a session may replace one */
     if (CS->insts.a[i].cls == cls && CS->insts.a[i].tycon == tycon) return &CS->insts.a[i];
   return NULL;
 }
@@ -505,7 +507,7 @@ static _Noreturn void eff_error(const char *msg) {
   if (b && !strncmp(b, "$m.", 3)) { /* an instance method: $m.Class.Type.method */
     const char *cls = b + 3, *ty = strchr(cls, '.'), *meth = strrchr(b, '.');
     if (ty && meth > ty)
-      cerror(ST->uline, ST->ucol, "in `%s` of `instance %.*s %.*s`: %s", meth + 1, (int)(ty - cls), cls, (int)(meth - ty - 1), ty + 1, msg);
+      cerror(ST->uline, ST->ucol, "in `%s` of `instance %.*s %.*s`: %s", meth + 1, (int)strcspn(cls, "#."), cls, (int)strcspn(ty + 1, "#."), ty + 1, msg);
   }
   if (b && b[0] != '$') cerror(ST->uline, ST->ucol, "in `%s`: %s", b, msg);
   cerror(ST->uline, ST->ucol, "%s", msg);
@@ -731,7 +733,44 @@ static void no_gen(Type *t) {
 
 typedef struct { Strs names; VEC(Type *) types; } TVars;
 
+static SynDecl *synonym(const char *name) {
+  int i = map_get(&ST->synmap, name);
+  return i < 0 ? NULL : ST->syns.a[i];
+}
+
+static TypeExpr *te_subst(TypeExpr *t, SynDecl *s, TypeExpr **args) {
+  for (int i = 0; t->k == TE_VAR && i < s->np; i++)
+    if (s->params[i] == t->name) return args[i];
+  TypeExpr *c = NEW(TypeExpr);
+  *c = *t;
+  c->args = xmalloc((size_t)t->n * sizeof *c->args + 1);
+  for (int i = 0; i < t->n; i++) c->args[i] = te_subst(t->args[i], s, args);
+  return c;
+}
+
+/* te with a synonym at its head replaced, until none is. Arguments past a
+   synonym's parameters go to its body: `type P = Maybe`, `P Int`. */
+static TypeExpr *te_expand(TypeExpr *te) {
+  for (SynDecl *s; te->k == TE_CON && (s = synonym(te->name));) {
+    if (te->n < s->np || (te->n > s->np && s->body->k != TE_CON))
+      cerror(te->line, te->col, "type `%s` expects %d argument%s, got %d", s->name, s->np, s->np == 1 ? "" : "s", te->n);
+    TypeExpr *b = te_subst(s->body, s, te->args);
+    if (te->n > s->np) {
+      TypeExpr **as = xmalloc((size_t)(b->n + te->n - s->np) * sizeof *as);
+      copy_n(as, b->args, (size_t)b->n * sizeof *as);
+      copy_n(as + b->n, te->args + s->np, (size_t)(te->n - s->np) * sizeof *as);
+      b->args = as;
+      b->n += te->n - s->np;
+    }
+    b->line = te->line;
+    b->col = te->col;
+    te = b;
+  }
+  return te;
+}
+
 static Type *te_type(TypeExpr *te, TVars *tv, Sig *sig) {
+  te = te_expand(te);
   switch (te->k) {
   case TE_VAR:
     for (int i = 0; i < tv->names.n; i++)
@@ -781,6 +820,72 @@ static Type *te_type(TypeExpr *te, TVars *tv, Sig *sig) {
   BUG();
 }
 
+/* A synonym's body: known types, its own parameters, and no way back to it. */
+static void syn_body(SynDecl *s, TypeExpr *t) {
+  if (t->k == TE_VAR) {
+    int i = 0;
+    while (i < s->np && s->params[i] != t->name) i++;
+    if (i == s->np) cerror(t->line, t->col, "type variable `%s` is not a parameter of the type synonym", t->name);
+  }
+  if (t->k == TE_CON) {
+    SynDecl *in = synonym(t->name);
+    if (in && in->busy) cerror(s->line, s->col, "the type synonym `%s` refers to itself; use `data` for a recursive type", in->name);
+    if (in) {
+      in->busy = true;
+      syn_body(in, in->body);
+      in->busy = false;
+    } else if (map_get(&ST->tmap, t->name) < 0) {
+      cerror(t->line, t->col, "unknown type `%s`", t->name);
+    }
+  }
+  for (int i = 0; i < t->n; i++) syn_body(s, t->args[i]);
+}
+
+/* How many arguments t lacks: 1 for `Maybe`. */
+static int te_lacks(TypeExpr *t) {
+  t = te_expand(t);
+  int ti = t->k == TE_CON ? map_get(&ST->tmap, t->name) : -1;
+  return ti < 0 ? 0 : CS->tydefs.a[ti].arity - t->n;
+}
+
+static void register_syn_names(Module *m) {
+  for (int i = 0; i < m->nsyns; i++) {
+    SynDecl *s = m->syns[i];
+    int ti = map_get(&ST->tmap, s->name);
+    if (ti >= 0 && ti < ST->nprelude_types)
+      cerror(s->line, s->col, "type `%s` is defined in the prelude and cannot be redefined", s->name);
+    bool dup = false;
+    for (int j = 0; j < i; j++) dup |= m->syns[j]->name == s->name;
+    for (int j = 0; j < m->nd; j++) dup |= m->datas[j]->name == s->name;
+    for (int j = 0; j < m->nstructs; j++) dup |= m->structs[j]->name == s->name;
+    if (dup) cerror(s->line, s->col, "type `%s` is already defined", s->name);
+    VPUSH(ST->syns, s);
+    map_put(&ST->synmap, s->name, ST->syns.n - 1);
+  }
+}
+
+static void check_syns(Module *m) {
+  for (int i = 0; i < m->nsyns; i++) {
+    SynDecl *s = m->syns[i];
+    for (int j = 0; j < s->np; j++)
+      for (int k = 0; k < j; k++)
+        if (s->params[k] == s->params[j]) cerror(s->line, s->col, "duplicate type parameter `%s`", s->params[j]);
+    s->busy = true;
+    syn_body(s, s->body);
+    s->busy = false;
+  }
+  for (int i = 0; i < m->nsyns; i++) { /* arities, once no cycle is left */
+    SynDecl *s = m->syns[i];
+    if (s->body->k == TE_CON && te_lacks(s->body) > 0) continue; /* `type P = Maybe` */
+    TVars tv = {0};
+    for (int j = 0; j < s->np; j++) {
+      VPUSH(tv.names, s->params[j]);
+      VPUSH(tv.types, gvar(0));
+    }
+    te_type(s->body, &tv, NULL);
+  }
+}
+
 static Type *sig_scheme(Sig *s) {
   TVars tv = {0};
   Type *saved = ST->te_eff;
@@ -822,8 +927,10 @@ static void register_datas(Module *m) {
     const char *name = ti >= 0 ? intern(xsprintf("%s#%d", d->name, gen)) : d->name;
     VPUSH(CS->tydefs, ((TyDef){name, d->np, d->nc}));
     map_put(&ST->tmap, d->name, CS->tydefs.n - 1);
+    if (synonym(d->name)) map_put(&ST->synmap, d->name, -1); /* a session's earlier synonym */
     if (name != d->name) map_put(&ST->tmap, name, CS->tydefs.n - 1);
   }
+  check_syns(m);
   for (int i = 0; i < m->nd; i++) {
     DataDecl *d = m->datas[i];
     TVars tv = {0};
@@ -890,7 +997,7 @@ static bool shadowed(Sh *s, const char *name) {
 static void deps_expr(Expr *e, Sh *sh, Deps *d);
 
 static Sh *deps_pat(Pat *p, Sh *sh) {
-  if (p->k == P_VAR) return shpush(sh, p->name);
+  if (PAT_BINDS(p)) sh = shpush(sh, p->name);
   for (int i = 0; i < p->n; i++) sh = deps_pat(p->args[i], sh);
   return sh;
 }
@@ -904,7 +1011,7 @@ static Sh *deps_group(Group *g, Sh *sh, Deps *d) {
 static void deps_expr(Expr *e, Sh *sh, Deps *d) {
   switch (e->k) {
   case E_VAR:
-    if (shadowed(sh, e->name)) return;
+    if (!e->global_ref && shadowed(sh, e->name)) return;
     for (int i = 0; i < d->n; i++)
       if (d->b[i]->name == e->name) d->adj[d->cur * d->n + i] = true;
     return;
@@ -973,7 +1080,7 @@ static Sh *pin_group(Group *g, Sh *sh, int limit) {
 static void pin_expr(Expr *e, Sh *sh, int limit) {
   switch (e->k) {
   case E_VAR: {
-    if (shadowed(sh, e->name) || global_lookup(e->name) < limit) return;
+    if ((!e->global_ref && shadowed(sh, e->name)) || global_lookup(e->name) < limit) return;
     for (int g = limit - 1; g >= 0; g--)
       if (CS->globals.a[g].name == e->name) {
         const char *alias = intern(xsprintf("%s#%d", e->name, g));
@@ -1719,11 +1826,13 @@ static Type *infer_pat(Pat *p, Env **env, Env *stop);
 
 static Type *infer_pat0(Pat *p, Env **env, Env *stop) {
   switch (p->k) {
-  case P_VAR: {
+  case P_VAR:
+  case P_AS: {
     for (Env *e = *env; e != stop; e = e->next)
       if (e->name == p->name) cerror(p->line, p->col, "variable `%s` is bound twice in one pattern", p->name);
     Type *t = newvar();
     *env = env_push(*env, p->name, t);
+    if (p->k == P_AS) unify(t, infer_pat(p->args[0], env, stop), p->line, p->col);
     return t;
   }
   case P_WILD: return newvar();
@@ -1890,7 +1999,7 @@ static Type *infer(Expr *e, Env *env) {
 static Type *infer0(Expr *e, Env *env) {
   switch (e->k) {
   case E_VAR: {
-    for (Env *x = env; x; x = x->next)
+    for (Env *x = e->global_ref ? NULL : env; x; x = x->next)
       if (x->name == e->name) return inst_var(x->t, e);
     int g = map_get(&ST->gmap, e->name);
     if (g < 0 && ns_dot(e->name)) return infer_qualified_field(e, env);
@@ -2199,13 +2308,19 @@ static bool type_eq(Type *a, Type *b) {
    exhaustive. Int and Char literals are treated as infinite domains. */
 static Pat wild_pat = {.k = P_WILD};
 
+/* p without the names of its as-patterns, which test nothing. */
+static Pat *tested(Pat *p) {
+  while (p->k == P_AS) p = p->args[0];
+  return p;
+}
+
 static bool is_wild(Pat *p) { return p->k == P_VAR || p->k == P_WILD; }
 
 static Pat **missing(Pat ***rows, int nr, int n) {
   if (n == 0) return nr ? NULL : xmalloc(1);
   int td = -1;
   for (int r = 0; r < nr; r++)
-    if (rows[r][0]->k == P_CON) td = CS->condefs.a[rows[r][0]->con].tydef;
+    if (tested(rows[r][0])->k == P_CON) td = CS->condefs.a[tested(rows[r][0])->con].tydef;
   int first = 0, nc = 0, unseen = -1;
   if (td >= 0) {
     while (CS->condefs.a[first].tydef != td) first++;
@@ -2213,7 +2328,7 @@ static Pat **missing(Pat ***rows, int nr, int n) {
     for (int c = first; c < first + nc && unseen < 0; c++) {
       unseen = c;
       for (int r = 0; r < nr; r++)
-        if (rows[r][0]->k == P_CON && rows[r][0]->con == c) unseen = -1;
+        if (tested(rows[r][0])->k == P_CON && tested(rows[r][0])->con == c) unseen = -1;
     }
   }
   Pat ***sub = xmalloc((size_t)nr * sizeof *sub + 1);
@@ -2221,7 +2336,7 @@ static Pat **missing(Pat ***rows, int nr, int n) {
     for (int c = first; c < first + nc; c++) {
       int ar = CS->condefs.a[c].arity, ns = 0;
       for (int r = 0; r < nr; r++) {
-        Pat *h = rows[r][0];
+        Pat *h = tested(rows[r][0]);
         if (!is_wild(h) && h->con != c) continue;
         Pat **row = xmalloc((size_t)(ar + n - 1) * sizeof *row + 1);
         for (int k = 0; k < ar; k++) row[k] = is_wild(h) ? &wild_pat : h->args[k];
@@ -2244,7 +2359,7 @@ static Pat **missing(Pat ***rows, int nr, int n) {
   }
   int ns = 0; /* default matrix: rows that match any head */
   for (int r = 0; r < nr; r++)
-    if (is_wild(rows[r][0])) sub[ns++] = rows[r] + 1;
+    if (is_wild(tested(rows[r][0]))) sub[ns++] = rows[r] + 1;
   Pat **w = missing(sub, ns, n - 1);
   if (!w) return NULL;
   Pat *p = &wild_pat;
@@ -2471,13 +2586,38 @@ int global_add(const char *name, Type *t, Lambda *lam) {
 }
 
 
+static bool names_new_type(Module *m, TypeExpr *t) {
+  bool y = false;
+  for (int i = 0; t->k == TE_CON && i < m->nd; i++) y |= m->datas[i]->name == t->name;
+  for (int i = 0; t->k == TE_CON && i < m->nsyns; i++) y |= m->syns[i]->name == t->name;
+  for (int i = 0; i < t->n; i++) y |= names_new_type(m, t->args[i]);
+  return y;
+}
+
+/* Is cd the session's class id again, as when a file is reloaded? The class
+   and its methods are then kept, so that reloads do not use up the 64 classes. */
+static bool same_class(Module *m, ClassDecl *cd, int id) {
+  ClassDef *c = &CS->classes.a[id];
+  if (cd->text != c->text || cd->ndef) return false; /* a default may call what the file redefines */
+  for (int i = 0; i < c->nsup; i++)
+    if (map_get(&ST->clsmap, cd->sups[i]) != c->sups[i]) return false;
+  for (int i = 0; i < cd->nsig; i++)
+    if (names_new_type(m, cd->sigs[i]->t)) return false;
+  for (int g = 0; g < CS->globals.n; g++)
+    if (CS->globals.a[g].mcls == id) map_put(&ST->gmap, CS->globals.a[g].name, g);
+  return true;
+}
+
 static void register_classes(Module *m, Binds *extra, Binds *raw) {
+  int first = CS->classes.n;
   for (int k = 0; k < m->ncl; k++) {
     ClassDecl *cd = m->classes[k];
-    if (map_get(&ST->clsmap, cd->name) >= 0) cerror(cd->line, cd->col, "class `%s` is already defined", cd->name);
+    int prev = map_get(&ST->clsmap, cd->name);
+    if (prev >= 0 && (prev < ST->nprelude_classes || prev >= first || CS->cur_module)) cerror(cd->line, cd->col, "class `%s` is already defined", cd->name);
+    if (prev >= 0 && same_class(m, cd, prev)) continue;
     if (CS->classes.n == 64) cerror(cd->line, cd->col, "too many classes (at most 64)");
     int id = CS->classes.n;
-    ClassDef c = {.name = cd->name, .closure = BIT(id), .nsup = cd->nsup, .sups = xmalloc((size_t)cd->nsup * sizeof(int) + 1)};
+    ClassDef c = {.name = cd->name, .closure = BIT(id), .text = cd->text, .key = prev < 0 ? cd->name : intern(xsprintf("%s#%d", cd->name, id)), .nsup = cd->nsup, .sups = xmalloc((size_t)cd->nsup * sizeof(int) + 1)};
     for (int i = 0; i < cd->nsup; i++) {
       int s = map_get(&ST->clsmap, cd->sups[i]);
       if (s < 0) cerror(cd->line, cd->col, "unknown class `%s`", cd->sups[i]);
@@ -2540,7 +2680,7 @@ static void register_classes(Module *m, Binds *extra, Binds *raw) {
       if (CS->string_class == id) map_put(&ST->gmap, intern("$fromString"), CS->globals.n - 1);
     }
     for (int i = 0; i < cp->nsup; i++) {
-      const char *n = intern(xsprintf("$sup.%s.%s", cp->name, CS->classes.a[cp->sups[i]].name));
+      const char *n = intern(xsprintf("$sup.%s.%s", cp->key, CS->classes.a[cp->sups[i]].key));
       Bind *s = selector(n, cp->con, cp->nmeth + i, 0, cd->line, cd->col);
       VPUSH(*raw, s);
       add_global(n, NULL, s->e->lam);
@@ -2551,7 +2691,7 @@ static void register_classes(Module *m, Binds *extra, Binds *raw) {
       while (mi < cp->nmeth && cp->meths[mi] != b->name) mi++;
       if (mi == cp->nmeth) cerror(b->line, b->col, "`%s` is not a method of class `%s`", b->name, cp->name);
       cp->hasdef[mi] = true;
-      b->name = intern(xsprintf("$def.%s.%s", cp->name, cp->meths[mi]));
+      b->name = intern(xsprintf("$def.%s.%s", cp->key, cp->meths[mi]));
       b->scheme = cp->mtypes[mi];
       VPUSH(*extra, b);
     }
@@ -2560,7 +2700,7 @@ static void register_classes(Module *m, Binds *extra, Binds *raw) {
 
 /* An instance head `T a b`: the type constructor and its variables. */
 static const char *head_tycon(InstDecl *in, Strs *vars) {
-  TypeExpr *h = in->head;
+  TypeExpr *h = te_expand(in->head);
   const char *tc;
   switch (h->k) {
   case TE_CON: tc = h->name; break;
@@ -2600,7 +2740,9 @@ static void register_instances(Module *m, Binds *extra, int *first) {
     if (cls < 0) cerror(in->line, in->col, "unknown class `%s`", in->cls);
     Strs vars = {0};
     const char *tc = head_tycon(in, &vars);
-    if (find_inst(cls, tc)) cerror(in->line, in->col, "duplicate instance `%s %.*s`", in->cls, (int)strcspn(tc, "#"), tc);
+    InstDef *old = find_inst(cls, tc);
+    if (old && old->session && old - CS->insts.a < *first) CS->clones_from = CS->globals.n;
+    else if (old) cerror(in->line, in->col, "duplicate instance `%s %.*s`", in->cls, (int)strcspn(tc, "#"), tc);
     Type **vs = xmalloc((size_t)vars.n * sizeof *vs + 1);
     for (int i = 0; i < vars.n; i++) vs[i] = gvar(0);
     Sig *cx = in->ctx;
@@ -2612,9 +2754,9 @@ static void register_instances(Module *m, Binds *extra, int *first) {
       if (c < 0) cerror(in->line, in->col, "unknown class `%s`", cx->ctx_cls[i]);
       vs[v]->cls |= CS->classes.a[c].closure;
     }
-    const char *dname = intern(xsprintf("$dict.%s.%s", in->cls, tc));
+    const char *dname = intern(xsprintf("$dict.%s.%s", CS->classes.a[cls].key, tc));
     add_global(dname, NULL, NULL);
-    VPUSH(CS->insts, ((InstDef){cls, tc, vars.n, vs, CS->globals.n - 1, in->line, in->col}));
+    VPUSH(CS->insts, ((InstDef){cls, tc, vars.n, vs, CS->globals.n - 1, in->line, in->col, !CS->cur_module && ST->nprelude}));
     Type *head = tcon(tc, vars.n, vs);
     ClassDef *cp = &CS->classes.a[cls];
     for (int i = 0; i < in->nb; i++) {
@@ -2635,12 +2777,12 @@ static void register_instances(Module *m, Binds *extra, int *first) {
         if (!cp->hasdef[mi])
           cerror(in->line, in->col, "instance `%s %s` does not define `%s`, which has no default", in->cls, tc, cp->meths[mi]);
         b = NEW(Bind);
-        Expr *f = ex_var(intern(xsprintf("$def.%s.%s", cp->name, cp->meths[mi])), in->line, in->col);
+        Expr *f = ex_var(intern(xsprintf("$def.%s.%s", cp->key, cp->meths[mi])), in->line, in->col);
         *b = (Bind){.e = ex_lam(ar, ps, ex_app(f, ar, args)), .line = in->line, .col = in->col};
       } else if (b->e->k != E_LAM) { /* lambdas, so dictionaries can refer to them before values run */
         b->e = ex_lam(ar, ps, ex_app(b->e, ar, args));
       }
-      b->name = intern(xsprintf("$m.%s.%s.%s", cp->name, tc, cp->meths[mi]));
+      b->name = intern(xsprintf("$m.%s.%s.%s", cp->key, tc, cp->meths[mi]));
       b->scheme = subst_var(cp->mtypes[mi], cp->var, head);
       VPUSH(*extra, b);
     }
@@ -3019,7 +3161,7 @@ static bool sig_names(Sig *s) {
 ChunkMark chunk_mark(void) {
   ChunkMark k = {undo_mark(), CS->globals.n, CS->condefs.n, CS->tydefs.n, CS->classes.n, CS->insts.n, ST->cstructs.n,
                  ST->num_bit, ST->float_bit, ST->string_bit, CS->num_class, CS->float_class, CS->string_class,
-                 CS->ffi_exports.n, CS->all_lambdas.n};
+                 CS->ffi_exports.n, CS->all_lambdas.n, CS->clones_from};
   CS->chunk_globals = k.globals;
   ST->cvars.n = 0;
   ST->level = 0;
@@ -3041,6 +3183,7 @@ void chunk_undo(const ChunkMark *k) {
   ST->num_bit = k->num_bit;
   ST->float_bit = k->float_bit;
   ST->string_bit = k->string_bit;
+  CS->clones_from = k->clones_from;
   CS->num_class = k->num_class;
   CS->float_class = k->float_class;
   CS->string_class = k->string_class;
@@ -3052,6 +3195,7 @@ void chunk_undo(const ChunkMark *k) {
 
 Group *check_chunk(Module *m, Binds *raw, int *first_inst, int *ng_out) {
   ST->pending.n = 0;
+  register_syn_names(m);
   register_struct_names(m);
   register_datas(m);
   Binds extra = {0};

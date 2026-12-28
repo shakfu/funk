@@ -25,10 +25,10 @@ funk-live examples/tidal/cycles-05.fk --audio
 
 `--dirt 57120` in place of `--audio` sends the events to a running SuperDirt instead.
 
-`funk-live` plays in real time only when built with libremidi: `cmake -S . -B build -DFUNK_LIBREMIDI=ON && cmake --build build`.
+`--watch` before the file plays it again at each save.
 
 - **Sound.** Each file plays through `dirt` with `dsp.superDirt`, as SuperDirt does, at its level, with its limiter on each orbit ([docs/music.md](../../docs/music.md#events-as-superdirt-plays-them)). `dsp.kit` would clip: it plays 8 dB louder, without a limiter, and `cycles-05` peaked at 4.6 times full scale through it.
-- **Tempo.** The hosts play 0.5 cycles per second; Tidal's default is 0.5625. `funk-live --cycle 1778` plays at Tidal's.
+- **Tempo.** `funk-live` plays 0.575 cycles per second, Tidal 1.10's default. `--cycle MS` or `setcps` changes it.
 - **Missing samples.** A name not in Dirt-Samples is silent. `cycles-03`'s `nn` is not in Dirt-Samples.
 
 `tests/tidal/ports.fk` holds the same patterns for the tests. `lib/tidal-examples` checks that the two match.

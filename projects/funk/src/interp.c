@@ -75,6 +75,7 @@ static bool match(Pat *p, V v, V *fr) {
   switch (p->k) {
   case P_VAR: fr[p->slot] = v; return true;
   case P_WILD: return true;
+  case P_AS: fr[p->slot] = v; return match(p->args[0], v, fr);
   case P_INT: return fk_num_eq_int(v, p->ival);
   case P_CHAR: return v == FK_MKCHAR(p->ival);
   case P_STR: return fk_str_eq_lit(v, p->name, (size_t)p->ival);

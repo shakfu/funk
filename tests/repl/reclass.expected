@@ -1,0 +1,88 @@
+12
+4
+8
+"n5"
+8
+10
+<repl>:1:1: error: instance `Big Bool` does not define `other`, which has no default
+<repl>:1:5: error: no instance `Big Bool`
+<repl>:1:1: error: duplicate instance `Show Int`
+<repl>:1:1: error: class `Show` is already defined
+[R,G,G]
+[G,G,R]
+loaded tests/repl/reclass.fk
+11
+loaded tests/repl/reclass.fk
+11
+1
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+loaded tests/repl/reclass.fk
+11

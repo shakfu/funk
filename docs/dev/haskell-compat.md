@@ -1,6 +1,6 @@
 # Haskell compatibility: gap note
 
-Status: survey, 2026-10-26, of funk 0.2.0. It lists what stops Haskell source from running in funk, and what each typed-effects option changes ([typed-effects.md](typed-effects.md)). The answer it gives: no effect option makes funk source-compatible with Haskell. `IO` typing is one gap among about fifteen, and the deepest one, evaluation order, is fixed by design.
+Status: survey, 2026-10-26, of funk 0.2.0, with rows done since marked. It lists what stops Haskell source from running in funk, and what each typed-effects option changes ([typed-effects.md](typed-effects.md)). The answer it gives: no effect option makes funk source-compatible with Haskell. `IO` typing is one gap among about fifteen, and the deepest one, evaluation order, is fixed by design.
 
 ## Framing
 
@@ -31,11 +31,11 @@ Each was run through `funk -e` or as a file:
 | Haskell | funk 0.2.0 | Kind | Fixed by B1 or B2 |
 |-|-|-|-|
 | `module Main where`, `import Data.List` | parse error: no modules | module system | no |
-| `[x * 2 \| x <- xs]` | parse error: no list comprehensions | syntax | no |
+| `[x * 2 \| x <- xs]` | done since: desugared to `map`, `filter` and `concatMap` | syntax | no |
 | `take 3 [1..]` | parse error: no infinite ranges | laziness | no |
 | `let xs = 1 : map (* 2) xs` | rejected: "defined recursively but is not a function (evaluation is strict)" | laziness | no |
-| `newtype Age = Age Int` | rejected: no `newtype` | syntax | no |
-| `type Name = String` | rejected: no type synonyms | type system | no |
+| `newtype Age = Age Int` | done since: `data` with one field | syntax | no |
+| `type Name = String` | done since | type system | no |
 | `fromIntegral`, `Integral`, `Fractional`, `Integer` | not in scope: `Num` is the only arithmetic class, and `Int` the only integer type; float literals use `FromFloat` | type classes | no |
 | `succ`, `minBound`, `maxBound`, `deriving (Enum, Bounded)` | not in scope; deriving is limited to `Eq`, `Ord` and `Show` | type classes | no |
 | `read "42" :: Int` | not in scope: funk has `readInt` and `readFloat` | prelude | no |
@@ -75,9 +75,9 @@ The items that do not touch laziness, roughly by value per unit of work. Sizes a
 | Item | Change | Estimate |
 |-|-|-|
 | Prelude names: `divMod`, `quotRem`, `zipWith3`, `zip3`, `unzip3`, `succ`, `pred`, `seq`, `interact`, `getContents` | prelude functions and a few primitives. Prelude names are reserved ([design.md](design.md#prelude-names-are-reserved)), so each addition breaks programs defining that name | 80 lines |
-| `type` synonyms | expanded when a type is read (`te_type`) | 60 lines |
-| `newtype` | a one-constructor `data` at first; without its run-time cost later | 30 lines |
-| List comprehensions | desugared to `concatMap` and `filter`; fusion then removes the lists | 80 lines |
+| `type` synonyms | done: expanded when a type is read (`te_type`) | 60 lines |
+| `newtype` | done as a one-constructor `data`; without its run-time cost later | 30 lines |
+| List comprehensions | done: desugared to `concatMap` and `filter`; fusion then removes the lists | 80 lines |
 | `deriving (Enum, Bounded)` | generated instances, as for `Eq`, `Ord` and `Show` | 100 lines |
 | `Integral`, `Fractional` (done: [tidal-comparison.md](tidal-comparison.md) L4), `fromIntegral`, `read` | numeric classes beside `Num`, and a `Read` class or a fixed `read` at known types | 300 lines, and a design note |
 | Modules and `import` | done in 0.6.0 ([modules.md](modules.md)): `module Main where` and base imports such as `import Data.List (sortBy)` are accepted | large |

@@ -1,0 +1,4 @@
+-- expect: GADT syntax
+data T where
+  A :: Int -> T
+main = print 1

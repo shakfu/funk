@@ -31,6 +31,7 @@
 #include <mach/thread_policy.h>
 #endif
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <math.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -45,8 +46,10 @@
 #include "controls.h"
 #include "dirt.h"
 #include "graph.h"
+#include "input.h"
 #include "libfunk.h"
 #include "stream.h"
+#include "watch.h"
 
 #ifdef HAVE_LIBREMIDI
 #include <libremidi/libremidi-c.h>
@@ -570,6 +573,21 @@ static int by_start(const void *a, const void *b) {
   return (x > y) - (x < y);
 }
 
+static bool have_dirt;
+static char missing[32][32]; /* names reported since dirt last changed */
+static int nmissing;
+
+static void no_sound(const char *key) {
+  char name[64];
+  size_t n = (size_t)snprintf(name, sizeof name, "%s", key);
+  if (n > 2 && n < sizeof name && !strcmp(name + n - 2, ":0")) name[n - 2] = 0;
+  for (int i = 0; i < nmissing; i++)
+    if (!strncmp(missing[i], name, sizeof *missing - 1)) return;
+  if (nmissing == 32) return;
+  snprintf(missing[nmissing++], sizeof *missing, "%s", name);
+  fprintf(stderr, "funk-live: `dirt` has no sound `%s`: d.superDirt has SuperDirt's synths, as superkick; d.loadSoundFiles adds samples\n", name);
+}
+
 /* A control pattern's records, in order: a name's chunks, then a
    parameter with that name; a note-on takes the parameters before it, for
    its voice, and a trigger takes them, and the name before it as its key,
@@ -597,6 +615,7 @@ static void voice_controls(long n) {
     } else if ((m & 255) == TAG_TRIGGER) {
       char prefix[NAME + 2];
       snprintf(prefix, sizeof prefix, "s.%.*s", (int)nl, name);
+      if (have_dirt && !funk_player_has_template(player, prefix)) no_sound(prefix + 2);
       voice_check(funk_voices_trigger(voices, frame_at(at), prefix, k, np, values));
       k = 0, nl = 0;
     } else if ((m & 0xf0) == 0x90 && length >= 0) {
@@ -882,6 +901,15 @@ static void rebind_dirt(void) {
   }
   if (!eval(PLAYDIRT) || !funk_call(session, "playdirt", 1, &arg, &r) || !eval(SLOTS_AUDIO))
     fputs("funk-live: dirt failed; the last one plays on until dirt is defined again\n", stderr);
+  else have_dirt = true, nmissing = 0;
+}
+
+/* A slot plays with --audio before `dirt` or `sig` is given: SuperDirt's
+   synths, rather than silence. */
+static void default_sound(void) {
+  if (!audio || dirt || have_dirt || have_sig || !funk_stream_count()) return;
+  fputs("funk-live: playing the slots with `dirt = d.superDirt`\n", stderr);
+  if (eval("dirt = d.superDirt")) rebind_dirt();
 }
 
 /* After an input or a loaded file: what it defined plays. A file's pat
@@ -894,15 +922,14 @@ static void rebind_defined(bool file) {
   if (sig) rebind_sig();
   if (d) rebind_dirt();
   if (c) rebind_controls();
+  default_sound();
 }
 
-/* One line of input; false to quit. */
-static bool handle(char *line) {
-  line[strcspn(line, "\n")] = 0;
-  char *s = line + strspn(line, " \t");
-  if (!*s || !strncmp(s, "--", 2)) return true;
+/* An input (input.h); false to quit. */
+static bool handle(char *text) {
+  char *s = text + strspn(text, " \t");
   if (*s != ':') {
-    eval(s);
+    eval(text);
     rebind_defined(false);
     return true;
   }
@@ -977,7 +1004,7 @@ static bool handle(char *line) {
   }
 }
 
-/* lines from stdin: the input thread hands one over and waits until it is handled */
+/* inputs from stdin: the input thread hands one over and waits until it is handled */
 static char *pending;
 static bool input_eof;
 static pthread_mutex_t lmu = PTHREAD_MUTEX_INITIALIZER;
@@ -985,25 +1012,41 @@ static pthread_cond_t lcond = PTHREAD_COND_INITIALIZER;
 
 static void *reader(void *arg) {
   (void)arg;
+  InputLines in = {.fd = 0, .prompt = "funk-live> ", .tty = isatty(0)};
   for (;;) {
-    fputs("funk-live> ", stdout);
-    fflush(stdout);
-    char *line = NULL;
-    size_t cap = 0;
-    bool eof = getline(&line, &cap, stdin) < 0;
+    char *text = input_next(&in);
     pthread_mutex_lock(&lmu);
-    if (eof) {
-      free(line);
-      input_eof = true;
-      pthread_cond_signal(&lcond);
-      pthread_mutex_unlock(&lmu);
-      return NULL;
-    }
-    pending = line;
+    pending = text;
+    input_eof = !text;
     pthread_cond_signal(&lcond);
     while (pending) pthread_cond_wait(&lcond, &lmu);
     pthread_mutex_unlock(&lmu);
+    if (!text) return NULL;
   }
+}
+
+/* --watch's file (watch.h) */
+static watch watched;
+
+static bool watch_eval(const char *src) {
+  if (*src == ':') {
+    char *s = strdup(src);
+    handle(s);
+    free(s);
+    return true;
+  }
+  char *shown;
+  bool ok = funk_eval(session, src, watched.path, &shown);
+  if (shown) puts(shown);
+  free(shown);
+  rebind_defined(false);
+  return ok;
+}
+
+static bool watch_load(const char *path) {
+  bool ok = funk_load_file(session, path);
+  if (ok) rebind_defined(true);
+  return ok;
 }
 
 static void on_interrupt(int sig) {
@@ -1013,7 +1056,7 @@ static void on_interrupt(int sig) {
 
 /* --------------------------------------------------------------- main */
 
-typedef struct { const char *lib, *file, *script, *kernels; } Opts;
+typedef struct { const char *lib, **mods, *file, *script, *kernels, *watch; int nmods; } Opts;
 
 /* graph.fk's imports: this program's functions, given to funk rather than
    exported, as a plugin must */
@@ -1045,6 +1088,7 @@ static int run(funk *f, void *arg) {
   Opts *o = arg;
   session = f;
   GRAPH_FUNCTIONS(PROVIDE) /* also without --audio, so a file can import dsp */
+  for (int i = 0; i < o->nmods; i++) funk_module_dir(f, o->mods[i]);
   funk_module_dir(f, o->lib);
   STREAM_FUNCTIONS(PROVIDE_F)
   funk_glue(f, funk_glue_table, funk_glue_count);
@@ -1070,26 +1114,31 @@ static int run(funk *f, void *arg) {
   if (o->file && funk_load_file(f, o->file)) rebind_defined(true);
 
   if (o->script) {
-    FILE *f = fopen(o->script, "r");
-    if (!f) { perror(o->script); return 1; }
-    char *line = NULL;
-    size_t cap = 0;
-    while (!interrupted && getline(&line, &cap, f) >= 0 && handle(line)) {}
-    free(line);
-    fclose(f);
+    InputLines in = {.fd = open(o->script, O_RDONLY)};
+    if (in.fd < 0) { perror(o->script); return 1; }
+    for (char *text; !interrupted && (text = input_next(&in)) && handle(text);) free(text);
+    close(in.fd);
   } else {
+    int64_t next_look = 0;
+    if (o->watch) watched = (watch){.path = o->watch, .eval = watch_eval, .load = watch_load, .between = schedule};
     pthread_t read_th;
     if (pthread_create(&read_th, NULL, reader, NULL)) { perror("funk-live: pthread_create"); return 1; }
     pthread_detach(read_th); /* it may sit in getline at exit */
     for (;;) {
       schedule();
+      if (o->watch && now_us() >= next_look) {
+        watch_poll(&watched);
+        fflush(stdout);
+        next_look = now_us() + 50000;
+        schedule();
+      }
       pthread_mutex_lock(&lmu);
       struct timespec ts = after_us(win - lookahead_us - now_us());
-      while (!pending && !input_eof && !interrupted && pthread_cond_timedwait(&lcond, &lmu, &ts) == 0) {}
+      while (!pending && (!input_eof || o->watch) && !interrupted && pthread_cond_timedwait(&lcond, &lmu, &ts) == 0) {}
       char *line = pending;
       bool eof = input_eof;
       pthread_mutex_unlock(&lmu);
-      if (interrupted || (!line && eof)) break;
+      if (interrupted || (!line && eof && !o->watch)) break;
       if (!line) continue;
       bool more = handle(line);
       free(line);
@@ -1116,13 +1165,15 @@ static int run(funk *f, void *arg) {
 }
 
 static void usage(FILE *f) {
-  fputs("usage: funk-live [FILE] [--script FILE] [--port N | --virtual NAME] [--list]\n"
+  fputs("usage: funk-live [FILE | --watch FILE] [--script FILE] [--port N | --virtual NAME] [--list]\n"
         "                 [--cycle MS] [--print] [--no-sleep] [-M DIR] [--audio [--kernels LIB] [--voices N]]\n"
         "                 [--dirt [HOST:]PORT]\n"
         "Plays Tidal's slots, `d1 $ s \"bd\"` and `p \"name\" $ ...`, and `pat`, a Pattern\n"
         "Int or of Controls (d1's), to a MIDI output, or to SuperDirt with --dirt;\n"
         "FILE is loaded first.\n"
-        "  --script FILE  run FILE's lines as input, then exit; `:wait MS` plays for MS\n"
+        "  --watch FILE   play FILE, and at each save what changed in it; a slot whose\n"
+        "                 line is gone goes silent\n"
+        "  --script FILE  run FILE's inputs, then exit; `:wait MS` plays for MS\n"
         "  --port N       output port N; --list shows them. Default: a virtual port\n"
         "  --virtual NAME a virtual output port named NAME (default funk-live)\n"
         "  --in N         MIDI input port N, for controls' p.midiCC; --list shows them\n"
@@ -1130,22 +1181,25 @@ static void usage(FILE *f) {
         "  --cycle MS     the length of a cycle (default 1739.13: Tidal's 0.575 cycles a second)\n"
         "  --print        print the messages instead of sending them\n"
         "  --no-sleep     run on a virtual clock, as fast as possible; implies --print\n"
-        "  -M DIR         search DIR for modules (default " FUNK_LIB_DIR ")\n"
+        "  -M DIR         search DIR for modules, before funk's own; repeatable\n"
         "  --audio        also play `sig`, a g.Sig of dsp.fk's signals, to the audio output\n"
-        "  --kernels LIB  the kernels' library (default " FUNK_DSP_LIB ")\n"
+        "  --kernels LIB  the kernels' library (default: funkdsp.so, installed with funk)\n"
         "  --voices N     voices for pat's notes: `voices f` sums N of f gate freq (default 8)\n"
         "  --dirt [HOST:]PORT  send the slots to SuperDirt as Tidal does, instead of\n"
         "                 MIDI (SuperDirt's: 57120)\n"
         "Input is funk REPL input, with `pattern as p` and `midi as m` imported (and\n"
         "`graph as g` and `dsp as d` with --audio), or\n"
-        ":l FILE, :cycle MS, :wait MS, :cc CH NUM VALUE, :osc ADDR [ARG ...], :stop, :play, :q\n"
+        "a command. Indented lines continue an input; so do the lines between :{ and :}.\n"
+        "Commands: :l FILE, :cycle MS, :wait MS, :cc CH NUM VALUE, :osc ADDR [ARG ...], :stop, :play, :q\n"
         "A top-level `controls`, such as [p.osc 6010, p.midiCC], gives pat Tidal's cF\n"
         "and the rest: OSC /ctrl on a port, and CC from --in or :cc.\n",
         f);
 }
 
 int main(int argc, char **argv) {
-  Opts o = {FUNK_LIB_DIR, NULL, NULL, FUNK_DSP_LIB};
+  Opts o = {.lib = installed("share/funk/lib", FUNK_LIB_DIR), .kernels = installed("lib/funk/funkdsp.so", FUNK_DSP_LIB),
+            .mods = calloc((size_t)argc, sizeof(char *))};
+  if (!o.mods) { perror("funk-live"); return 1; }
   int port = -1, in_port = -2; /* -2: no input */
   const char *vname = "funk-live", *in_name = NULL, *dirt_to = NULL;
   bool list = false;
@@ -1161,13 +1215,18 @@ int main(int argc, char **argv) {
     else if (next && !strcmp(a, "--in")) in_port = atoi(argv[++i]);
     else if (next && !strcmp(a, "--in-virtual")) in_port = -1, in_name = argv[++i];
     else if (next && !strcmp(a, "--cycle")) cs = (int64_t)(atof(argv[++i]) * 1000), cps = cs ? 1e6 / (double)cs : 0;
-    else if (next && !strcmp(a, "-M")) o.lib = argv[++i];
+    else if (next && !strcmp(a, "-M")) o.mods[o.nmods++] = argv[++i];
+    else if (next && !strcmp(a, "--watch")) o.watch = argv[++i];
     else if (!strcmp(a, "--audio")) audio = true;
     else if (next && !strcmp(a, "--dirt")) dirt = true, dirt_to = argv[++i];
     else if (next && !strcmp(a, "--kernels")) o.kernels = argv[++i];
     else if (next && !strcmp(a, "--voices")) nvoices = atoi(argv[++i]);
     else if (a[0] != '-' && !o.file) o.file = a;
     else { usage(stderr); return 2; }
+  }
+  if (o.watch && (o.script || o.file || virtual_time)) {
+    fputs("funk-live: --watch plays one file in real time: not with FILE, --script or --no-sleep\n", stderr);
+    return 2;
   }
   if (!cs) cs = llround(1e6 / cps);
   if (cs < 1000) { fputs("funk-live: --cycle needs at least 1 ms\n", stderr); return 2; }
@@ -1187,8 +1246,8 @@ int main(int argc, char **argv) {
   if (in_port != -2 && !open_in(in_port, in_name)) return 1;
 #else
   (void)port, (void)vname, (void)in_name;
-  if (list || (!print_sink && !dirt) || in_port != -2) {
-    fputs("funk-live: built without libremidi: only --print and --no-sleep work\n", stderr);
+  if (list || (!print_sink && !dirt && !audio) || in_port != -2) {
+    fputs("funk-live: built without libremidi, so without MIDI: use --audio, --dirt or --print (or build with -DFUNK_LIBREMIDI=ON)\n", stderr);
     return 1;
   }
 #endif
@@ -1199,7 +1258,7 @@ int main(int argc, char **argv) {
   }
 #endif
   signal(SIGINT, on_interrupt);
-  static const char *const cc_args[] = {"-I", FUNK_GRAPH_INCLUDE}; /* graph.h, for graph.fk's imports */
+  const char *cc_args[] = {"-I", installed("include/funkgraph", FUNK_GRAPH_INCLUDE)}; /* graph.h, for graph.fk's imports */
   funk *f = funk_new(&(funk_config){.cc_args = cc_args, .ncc_args = 2});
   if (!f) return 1;
   int status = funk_run(f, run, &o);

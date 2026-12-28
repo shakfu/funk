@@ -1,6 +1,62 @@
 # funk
 
-A minimal strict functional language with Haskell syntax, written in C11. It has a REPL interpreter and a compiler to C.
+funk is a small, strict, typed language with Haskell's syntax, for making music live. One file can hold both:
+
+- **Patterns**, in [Tidal](https://tidalcycles.org)'s language: `d1 $ s "bd*2" # gain 0.8`. They run in an interpreter, so a change plays at once.
+
+- **DSP**, in the same language: oscillators, filters and effects, compiled to C and loaded while the music plays.
+
+SuperDirt's synths and effects are built in and checked against scsynth, so it needs neither SuperCollider nor GHC. It can also drive SuperDirt or MIDI. `funk-live` plays in a terminal and the CLAP plugin in a DAW. `libfunk` embeds the language in a C or C++ program. `funk build` compiles a program to a native executable through C.
+
+## Hear it
+
+This needs CMake 3.20 or later and a C11 compiler:
+
+```sh
+git clone https://github.com/shakfu/funk && cd funk
+make
+build/funk-live --audio --watch set.fk
+```
+
+Save this as `set.fk`. Each save plays what changed:
+
+```haskell
+d1 $ s "superkick*4"
+
+d2 $ every 4 rev $ s "supersaw*8"
+  # note "<a1 f1 c2 g1>"
+  # lpf 800 # sustain 0.2 # room 0.3
+
+d3 $ stack [
+  s "~ superclap" # gain 0.8,
+  s "superhat*8" # gain "0.9 0.7"
+]
+```
+
+Delete `d3`'s block and save, and `d3` goes silent. The same blocks can be typed or pasted at the `funk-live>` prompt. `make demo` plays a set of 65 s. [docs/music.md](docs/music.md) is the guide, with a section for [Tidal users](docs/music.md#coming-from-tidal).
+
+`sig` is an audio graph. This one plays the notes of `pat` on 8 voices:
+
+```haskell
+sig = voices (\gate freq -> d.adsr 0.01 0.2 0.5 0.3 gate * d.lowpass1 900 (d.saw freq) * 0.3)
+pat = p.fastcat [p.atom 48, p.atom 55, p.atom 60, p.atom 63]
+```
+
+`d.saw` is itself funk code, in [lib/kernels.fk](lib/kernels.fk). A kernel of your own is a function with a `foreign export`; the compiler rejects one that could allocate or fail on the audio thread ([docs/music.md](docs/music.md#the-clap-plugin)).
+
+## Install
+
+`make install` puts `funk`, `funk-live`, the libraries and the headers in `~/.local`, or in `PREFIX`. The installation can be moved: the programs find their files beside themselves.
+
+From 0.14.0, [releases](https://github.com/shakfu/funk/releases) have archives for macOS and Linux with the same files and the CLAP plugin, in `plugin/`. The macOS programs are not signed. After a download with a browser, clear the quarantine mark:
+
+```sh
+xattr -dr com.apple.quarantine funk-0.14.0-macos-arm64
+```
+
+A C compiler is needed at run time only by `funk build`, by kernels you write and by your own foreign imports.
+
+## The language alone
 
 ```haskell
 data Shape = Circle Float | Rect Float Float
@@ -9,20 +65,9 @@ area :: Shape -> Float
 area (Circle r) = 3.14159 * r * r
 area (Rect w h) = w * h
 
-f x = x + 1                       -- f :: Num a => a -> a
-
-main =
-  [1..10] |> filter even |> map (* 3) |> sum |> print >>
-  print (map area [Circle 1.0, Rect 2.0 3.5]) >>
-  print ((show . f) 41)
-```
-
-Output:
-
-```text
-90
-[3.14159,7.0]
-"42"
+main = do
+  print (sum [x * 3 | x <- [1 .. 10], even x])   -- 90
+  print (map area [Circle 1.0, Rect 2.0 3.5])    -- [3.14159,7.0]
 ```
 
 ## Build and run
@@ -36,7 +81,7 @@ make test ARGS="-R gcdeep"     # the tests whose names match; ARGS go to ctest (
 make SANITIZE=undefined test  # the same, with funk built under UBSan; build/ is rebuilt
 make demo                     # about 65 s of funk-live playing graphs and Tidal patterns
 make bench                    # time funk against C; see bench/README.md
-make install                  # install funk into ~/.local/bin
+make install                  # install into PREFIX, default ~/.local
 ```
 
 CMake works directly too: `cmake -B build && cmake --build build && ctest --test-dir build`. `cmake --install build --prefix DIR` installs funk, `libfunk`, funkgraph and their CMake packages into `DIR` ([docs/embedding.md](docs/embedding.md)). `BUILD_TYPE` (default `RelWithDebInfo`) applies when a build directory is first configured.
@@ -63,8 +108,10 @@ REPL commands:
 | `:t EXPR` | print the type of `EXPR`, without type qualifiers |
 | `:tq EXPR` | the same, with them |
 | `:l FILE` | load definitions from `FILE` |
-| `:{` ... `:}` | multi-line input |
+| `:{` ... `:}` | input taken as it is, with blank lines |
 | `:q` | quit |
+
+Indented lines continue an input, and so does the definition after its signature. At a terminal, an unfinished line does too, until a blank line.
 
 `it` is the previous result. There is no line editing; use `rlwrap ./funk`.
 
@@ -76,7 +123,11 @@ Syntax follows Haskell 2010 where a feature exists:
 
 - Layout (indentation) rule, or explicit `{ ; }`.
 
-- `data T a = A a | B deriving (Eq, Ord, Show)`.
+- `data T a = A a | B deriving (Eq, Ord, Show)`; `newtype N = N Int`, at the cost of `data`; `type P a = (a, a)`.
+
+- As-patterns: `f all@(x : _) = ...`.
+
+- List comprehensions: `[(x, y) | x <- xs, Just y <- ys, let z = x + y, z > 3]`.
 
 - Optional signatures: `f :: (Ord a, Num a) => a -> a`, `(e :: Int)`.
 
@@ -119,7 +170,7 @@ main = do
 A module is a file with a lowercase name. `import` makes its names available qualified:
 
 ```haskell
-import shapes.geometry          -- shapes/geometry.fk, beside this file or under -M DIR
+import shapes.geometry          -- shapes/geometry.fk, beside this file, under -M DIR, or in funk's own lib/
 import util.text as t
 
 main = do
@@ -186,13 +237,9 @@ Not supported:
 
 - multi-parameter and higher-kinded classes (`Functor`), class methods that are not functions
 
-- modules and imports
+- laziness: infinite lists, `[1 ..]`, lazy patterns
 
-- list comprehensions
-
-- as-patterns
-
-- laziness
+- `\case`, multi-way `if`, GADTs, `forall`
 
 ## Types
 
@@ -298,7 +345,7 @@ The prelude defines:
 
 - `Int` is 64 bits and wraps on overflow. `Char` is a byte; strings are not UTF-8 aware.
 
-- The interpreter is about 6x slower than compiled code on allocation-heavy loops.
+- The interpreter is about 27x slower than compiled code: 43x on lists, 25x on trees, 7x on a binary search tree ([bench/README.md](bench/README.md), 2026-10-31).
 
 - The collector pauses the program for at most about 0.5 ms at a time, at any heap size and stack depth: 0.47 ms with a million frames on the stack. The heap is up to 70% larger than with marking in one pause, since objects allocated during a cycle live until the next. `FUNK_GCSTATS=1` prints each pause ([docs/dev/realtime.md](docs/dev/realtime.md)).
 

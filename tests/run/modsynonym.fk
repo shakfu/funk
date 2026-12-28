@@ -1,0 +1,18 @@
+-- Type synonyms and newtypes across modules: exported by name, used
+-- unqualified and qualified, with a hidden one inside an exported one.
+import modsynonym.shapes as s
+import modsynonym.shapes2 (Named, label)
+
+type Mine = s.Points Float
+type Tagged = Named Mine
+
+far :: Mine -> s.Name
+far ps = s.name (length ps)
+
+tag :: Tagged -> String
+tag t = label t ++ far (snd t)
+
+main = do
+  putStrLn (far [(1.0, 2.0), (3.0, 4.0)])
+  putStrLn (tag ("x", [(0.0, 0.0)]))
+  print (s.count (s.wrap [(1, 2)]))

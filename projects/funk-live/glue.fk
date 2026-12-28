@@ -2,3 +2,5 @@
 -- functions, for `funk emit-c --glue`: their wrappers are linked in, so
 -- funk-live needs no C compiler for them.
 import stream
+import graph
+import dsp

@@ -89,6 +89,7 @@ static void pat_key(SB *b, Pat *p, Nm **params) {
   switch (p->k) {
   case P_VAR: *params = el_nm(*params, p->name); sb_puts(b, "v"); return;
   case P_WILD: sb_puts(b, "_"); return;
+  case P_AS: *params = el_nm(*params, p->name); sb_puts(b, "@"); pat_key(b, p->args[0], params); return;
   case P_INT: sb_printf(b, "%lld", p->ival); return;
   case P_CHAR: sb_printf(b, "'%lld", p->ival); return;
   case P_STR: sb_printf(b, "\"%lld:%s", p->ival, p->name); return;

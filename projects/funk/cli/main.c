@@ -6,7 +6,12 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "input.h"
 #include "libfunk.h"
+
+#ifndef FUNK_LIB_DIR
+#define FUNK_LIB_DIR "lib"
+#endif
 
 enum { M_REPL, M_RUN, M_BUILD, M_EMITC, M_CHECK, M_EVAL };
 typedef struct {
@@ -34,26 +39,27 @@ typedef struct { const char *name, *synopsis, *help; } Command;
 
 static const Command commands[] = {
     {"repl", "repl [FILE] [-M DIR] [-I DIR] [-l LIB] [-L DIR]", "Start the REPL, after loading FILE if given. This is the default with no arguments.\n"
-                            "In the REPL, :t EXPR shows a type, :tq EXPR with qualified names, :l FILE loads, :{ ... :} is multi-line, :q quits.\n"
-                            "  -M DIR    search DIR for imported modules, after FILE's directory; repeatable\n"
+                            "In the REPL, :t EXPR shows a type, :tq EXPR with qualified names, :l FILE loads, :q quits.\n"
+                            "Indented lines continue an input; so do the lines between :{ and :}.\n"
+                            "  -M DIR    search DIR for imported modules, after FILE's directory and before funk's own; repeatable\n"
                             "  -I DIR    search DIR for the headers of foreign imports; repeatable\n"
                             "  -l LIB    link foreign imports with LIB; repeatable\n"
                             "  -L DIR    search DIR for libraries; repeatable\n"},
     {"run", "run FILE [-M DIR] [-I DIR] [-l LIB] [-L DIR]", "Interpret FILE and run its `main`. `funk FILE` does the same.\n"
-                                          "  -M DIR    search DIR for imported modules, after FILE's directory; repeatable\n"
+                                          "  -M DIR    search DIR for imported modules, after FILE's directory and before funk's own; repeatable\n"
                                           "  -I DIR    search DIR for the headers of foreign imports; repeatable\n"
                                           "  -l LIB    link foreign imports with LIB; repeatable\n"
                                           "  -L DIR    search DIR for libraries; repeatable\n"},
     {"build", "build FILE [-o OUT] [-O LEVEL] [-M DIR] [-I DIR] [-l LIB] [-L DIR]",
      "Compile FILE to a native executable with $CC (default cc).\n"
-     "  -M DIR    search DIR for imported modules, after FILE's directory; repeatable\n"
+     "  -M DIR    search DIR for imported modules, after FILE's directory and before funk's own; repeatable\n"
      "  -o OUT    the executable; default FILE without .fk\n"
      "  -O LEVEL  the C optimization level passed to $CC; default 2\n"
      "  -I DIR    search DIR for the headers of foreign imports; repeatable\n"
      "  -l LIB    link with LIB; repeatable\n"
      "  -L DIR    search DIR for libraries; repeatable\n"},
     {"emit-c", "emit-c FILE [-o OUT] [-M DIR] [--kernels | --glue | --opt-report]", "Write the C program that build compiles, to OUT or standard output.\n"
-                                               "  -M DIR     search DIR for imported modules, after FILE's directory; repeatable\n"
+                                               "  -M DIR     search DIR for imported modules, after FILE's directory and before funk's own; repeatable\n"
                                                "  --kernels  only FILE's foreign exports, without the runtime, for a host to load; FILE need not define `main`.\n"
                                                "             The first line names the libraries to link, as `/* link: -lm */`\n"
                                                "  --glue     only the wrappers of the foreign imports of FILE and its imports, for a host to link with\n"
@@ -63,7 +69,7 @@ static const Command commands[] = {
                                                "             TRMC and cell reuse\n"},
     {"check", "check FILE [-M DIR]", "Parse and type-check FILE, report errors and warnings, and run nothing.\n"
                             "Exits 0 if FILE compiles. FILE need not define `main`.\n"
-                            "  -M DIR    search DIR for imported modules, after FILE's directory; repeatable\n"},
+                            "  -M DIR    search DIR for imported modules, after FILE's directory and before funk's own; repeatable\n"},
     {"eval", "eval EXPR", "Evaluate EXPR with the prelude in scope and print it. `funk -e EXPR` does the same.\n"},
     {"help", "help [COMMAND]", "Show this help, or COMMAND's.\n"},
 };
@@ -178,46 +184,16 @@ static void command(funk *f, const char *line) {
 }
 
 static void repl(funk *f) {
-  bool tty = isatty(0);
-  if (tty) puts("funk REPL. :t EXPR shows a type, :tq EXPR with qualified names, :{ starts multi-line input, :q quits.");
-  char *block = NULL; /* multi-line input so far */
-  size_t nblock = 0;
-  bool multi = false;
-  char *line = NULL;
-  size_t cap = 0;
-  ssize_t n;
-  for (;;) {
-    if (tty) fputs(multi ? "  | " : "funk> ", stdout);
-    fflush(stdout);
-    if ((n = getline(&line, &cap, stdin)) < 0) break;
-    while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
-    if (multi) {
-      if (strcmp(line, ":}") == 0) {
-        multi = false;
-        eval_print(f, block ? block : "", "<repl>");
-      } else {
-        block = realloc(block, nblock + (size_t)n + 2);
-        if (!block) die("%s", "out of memory");
-        memcpy(block + nblock, line, (size_t)n);
-        nblock += (size_t)n;
-        block[nblock++] = '\n';
-        block[nblock] = 0;
-      }
-      continue;
-    }
-    const char *s = line;
-    while (*s == ' ' || *s == '\t') s++;
-    if (!*s) continue;
-    if (strcmp(s, ":{") == 0) {
-      multi = true;
-      nblock = 0;
-      if (block) block[0] = 0;
-      continue;
-    }
+  InputLines in = {.fd = 0, .tty = isatty(0)};
+  if (in.tty) puts("funk REPL. :t EXPR shows a type, :tq EXPR with qualified names, :q quits. Indented lines, and lines between :{ and :}, are one input.");
+  if (in.tty) in.prompt = "funk> ";
+  for (char *text; (text = input_next(&in)); free(text)) {
+    const char *s = text + strspn(text, " \t");
     if (*s == ':') command(f, s);
-    else eval_print(f, line, "<repl>");
+    else eval_print(f, text, "<repl>");
+    fflush(stdout);
   }
-  if (tty) putchar('\n');
+  if (in.tty) putchar('\n');
 }
 
 /* ------------------------------------------------------------------- main */
@@ -225,6 +201,7 @@ static void repl(funk *f) {
 static int task(funk *f, void *arg) {
   Opts *o = arg;
   for (int i = 0; i < o->nmod_dirs; i++) funk_module_dir(f, o->mod_dirs[i]);
+  funk_module_dir(f, installed("share/funk/lib", FUNK_LIB_DIR));
   switch (o->mode) {
   case M_BUILD: {
     int rc = funk_build(f, o->file, o->out ? o->out : default_exe(o->file), o->opt);
@@ -257,6 +234,7 @@ int main(int argc, char **argv) {
   if (!o.cc_args || !o.mod_dirs) die("%s", "out of memory");
   static const int modes[] = {M_REPL, M_RUN, M_BUILD, M_EMITC, M_CHECK, M_EVAL};
   const char *cmd = NULL;
+  bool repl_if_no_file = false;
   int i = 1;
   if (i < argc) {
     const char *a = argv[i];
@@ -287,6 +265,10 @@ int main(int argc, char **argv) {
       cmd = c->name;
       o.mode = modes[c - commands];
       i++;
+    } else if (a[0] == '-' && a[1] && strchr("MIlL", a[1])) { /* options, then FILE or the REPL */
+      cmd = "run";
+      o.mode = M_RUN;
+      repl_if_no_file = true;
     } else if (a[0] == '-') {
       usage_error(NULL, "unknown option `%s`", a);
     } else if (!strchr(a, '.') && access(a, F_OK) != 0) {
@@ -340,6 +322,7 @@ int main(int argc, char **argv) {
       usage_error(cmd, "unexpected argument `%s`", a);
     }
   }
+  if (repl_if_no_file && !o.file) o.mode = M_REPL;
   if (o.mode == M_EVAL && !o.expr) usage_error(cmd, "missing EXPR", NULL);
   if (o.mode != M_REPL && o.mode != M_EVAL && !o.file) usage_error(cmd, "missing FILE", NULL);
   if (o.file && access(o.file, R_OK) != 0) die("cannot read %s", o.file);

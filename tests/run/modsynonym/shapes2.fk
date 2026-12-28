@@ -1,0 +1,4 @@
+module shapes2 (Named, label) where
+type Named a = (String, a)
+label :: Named a -> String
+label (n, _) = n ++ ":"

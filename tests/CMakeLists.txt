@@ -81,6 +81,17 @@ add_test(NAME hosts/commands
   COMMAND sh -c "\"$<TARGET_FILE:funk-live>\" --no-sleep --cycle 2000 --dirt 57120 --script tests/hosts/commands.txt 2>&1 | diff tests/hosts/commands.expected -"
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 set_tests_properties(hosts/commands PROPERTIES LABELS hosts TIMEOUT 300)
+# ... --watch: what each save plays, in real time
+add_test(NAME hosts/watch COMMAND tests/hosts/watch.sh $<TARGET_FILE:funk-live> WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(hosts/watch PROPERTIES LABELS "hosts;realtime" TIMEOUT 300)
+# ... inputs of several lines (projects/funk/cli/input.h)
+add_test(NAME hosts/multiline
+  COMMAND sh -c "\"$<TARGET_FILE:funk-live>\" --no-sleep --cycle 2000 --dirt 57120 --script tests/hosts/multiline.txt 2>&1 | diff tests/hosts/multiline.expected -"
+  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(hosts/multiline PROPERTIES LABELS hosts TIMEOUT 300)
+# ... typed at a terminal, in both programs
+add_test(NAME hosts/typed COMMAND python3 tests/hosts/typed.py $<TARGET_FILE:funk> $<TARGET_FILE:funk-live> WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(hosts/typed PROPERTIES LABELS "hosts;repl;realtime" TIMEOUT 120)
 add_test(NAME hosts/tempo
   COMMAND sh -c "\"$<TARGET_FILE:funk-live>\" --no-sleep --dirt 57120 --script tests/hosts/tempo.txt 2>&1 | diff tests/hosts/tempo.expected -"
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
@@ -122,6 +133,11 @@ add_test(NAME hosts/events
   COMMAND sh -c "\"$<TARGET_FILE:funk-live>\" --audio --no-sleep --cycle 2000 --script tests/hosts/events.txt 2>&1 | diff tests/hosts/events.expected -"
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 set_tests_properties(hosts/events PROPERTIES LABELS hosts TIMEOUT 300 ENVIRONMENT "XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/cache")
+# ... slots with --audio alone
+add_test(NAME hosts/defaults
+  COMMAND sh -c "\"$<TARGET_FILE:funk-live>\" --audio --no-sleep --cycle 2000 --script tests/hosts/defaults.txt 2>&1 | diff tests/hosts/defaults.expected -"
+  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(hosts/defaults PROPERTIES LABELS hosts TIMEOUT 300 ENVIRONMENT "XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/cache")
 # ... d.kit's samples on m.kit's notes, by name, from tests/hosts/samples
 add_test(NAME hosts/kit
   COMMAND sh -c "\"$<TARGET_FILE:funk-live>\" --audio --no-sleep --cycle 2000 --script tests/hosts/kit.txt 2>&1 | diff tests/hosts/kit.expected -"
@@ -237,6 +253,9 @@ if(FUNK_SANITIZE) # the modules carry the sanitizer's runtime: macOS wants it in
 endif()
 funk_test(embed/plugin "embed;ffi" plugins $<TARGET_FILE:embed_plugins> $<TARGET_FILE:embed_plugin_a> $<TARGET_FILE:embed_plugin_b>
   tests/embed/plugin.fk -Itests/ffi -Itests/embed -L$<TARGET_FILE_DIR:fkt> -lfkt)
+# installed elsewhere, then run
+add_test(NAME cli/install COMMAND tests/install.sh ${CMAKE_COMMAND} ${PROJECT_BINARY_DIR} WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(cli/install PROPERTIES LABELS "cli;hosts" TIMEOUT 120 PASS_REGULAR_EXPRESSION "^PASS\n$")
 # installed, then found by a host's CMake
 set(PKG ${CMAKE_CURRENT_BINARY_DIR}/package)
 add_test(NAME embed/package COMMAND sh -c "rm -rf \"$0\" && \"$1\" --install \"$2\" --prefix \"$0/inst\" >/dev/null && \"$1\" -S \"$3\" -B \"$0/b\" -DCMAKE_PREFIX_PATH=\"$0/inst\" -DFUNK_VERSION=$4 >/dev/null && \"$1\" --build \"$0/b\" >/dev/null && \"$0/b/host\" && \"$0/b/graphhost\""

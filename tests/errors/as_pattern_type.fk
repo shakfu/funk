@@ -1,0 +1,3 @@
+-- expect: no instance `Num (Maybe a)`
+f x@(Just y) = x + y
+main = print 1

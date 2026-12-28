@@ -6,6 +6,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Type synonyms, `type Pair a = (a, a)`, exported and imported as types are. A synonym may name a type constructor alone: `type Opt = Maybe`. `newtype` is `data` with one field, checked; it keeps `data`'s run-time cost.
+
+- As-patterns, `all@(x : _)`, wherever a pattern may stand. `@` can no longer be an operator.
+
+- List comprehensions, with guards, `let` and patterns that skip what they do not match. They desugar to `map`, `filter` and `concatMap`, so fusion turns them into loops, rather than to a primitive of their own.
+
+- Errors that name a Haskell feature funk lacks: `[1 ..]`, `\case`, multi-way `if`, `forall`, GADTs, higher-kinded types, `!x` and `~x`. `f !x = x` defined an operator `!` before.
+
+- Inputs of several lines in `funk`'s REPL and in `funk-live`. Indented lines, and a definition after its signature, continue an input; at a terminal an unfinished line does too. Tidal's two-line `d1` failed on its second line and played without it. `funk-live` also takes `:{` and `:}`, which Tidal's editor plugins send.
+
+- `funk-live --watch FILE` plays `FILE` and, at each save, the blocks that changed and those that use a changed definition. A slot whose block is gone goes silent. Evaluating the whole file again would repeat every `once` and restart every graph.
+
+- `funk` and `funk-live` find `lib/`, `funkdsp.so` and `graph.h` in their own installation, wherever it is moved. An installed `funk` needed `-M`, and `funk-live` held the source tree's path. `-M` directories are still searched first. `funk -M DIR FILE` works; options had to follow the file.
+
+- `make install` installs `funk-live`, the libraries, the headers and the examples as well as `funk`, into `PREFIX`.
+
+- A tag builds archives of `funk`, `funk-live` and the plugin for macOS and Linux, in a draft GitHub release ([release.yml](.github/workflows/release.yml), `scripts/pack.sh`).
+
+- `funk-live --audio` plays slots with `d.superDirt` when no `dirt` or `sig` is defined, and names a sound that `dirt` lacks. Both were silent. It needs no C compiler, as its imports' glue is linked in, and no `--print` in a build without libremidi.
+
+- [docs/music.md](docs/music.md#coming-from-tidal), "Coming from Tidal".
+
 - Each `tests/run`, `tests/lib` and `examples` program also runs interpreted with `FK_SKIP=lift,fuse,ho,reuse` (mode `plain`), against the same expected output. Four miscompilations fixed below changed only the optimized output.
 
 - `make demo` plays `examples/demo.txt` through funk-live to the default audio output: signal graphs, then a set of Tidal slots on SuperDirt's synths, then live changes to the slots. It uses synths only, so it needs no Dirt-Samples. The test `hosts/demo` runs it on the virtual clock.
@@ -35,6 +57,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A `let` or `where` value whose evaluation can act no longer generalizes, as in ML's value restriction. `let a = newArray 2 nullPtr` gave `a :: Array (Ptr a)`, so one array could be written at `Ptr Int` and read at `Ptr Float`, or written at `Float` and read at `Int`. Such a binding with a polymorphic signature is an error.
 
 ### Fixed
+
+- `:l` may load a file with classes or instances again. The second load failed with "class `Big` is already defined". A class whose source is unchanged is kept, unless it has default methods; otherwise the new one replaces it, as a redefined `data` does. Functions specialized before an instance was replaced are specialized again.
 
 - A plugin state load straight after a host's `reset` keeps its clip in the next save. The evaluator cleared the saved clip up to 50 ms after the reset, so it could clear the loaded one instead.
 

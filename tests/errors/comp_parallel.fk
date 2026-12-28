@@ -1,0 +1,2 @@
+-- expect: parallel list comprehensions are not supported
+main = print [a | a <- [1] | b <- [2]]

@@ -1,0 +1,19 @@
+-- Tidal's blocks: indented lines, a commented one among them, brackets
+-- closed at column 1, and :{ :} with a blank line
+d1 $ s "bd*2"
+-- # speed 2
+  # gain 0.8
+d2 $ stack [
+  s "sn",
+  s "cp"
+]
+:wait 1500
+:{
+d1 $ s "hh"
+
+  # gain 0.5
+:}
+louder :: p.Pattern Controls -> p.Pattern Controls
+louder x = x # gain 1.2
+d2 $ louder $ s "sn"
+:wait 2000

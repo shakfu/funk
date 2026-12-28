@@ -51,6 +51,7 @@ static void dump_pat(SB *b, Pat *p) {
   switch (p->k) {
   case P_VAR: sb_puts(b, p->name); return;
   case P_WILD: sb_puts(b, "_"); return;
+  case P_AS: sb_printf(b, "%s@", p->name); dump_pat(b, p->args[0]); return;
   case P_INT: sb_printf(b, "%lld", p->ival); return;
   case P_CHAR: sb_printf(b, "'\\%lld'", p->ival); return;
   case P_STR: sb_printf(b, "\"%.*s\"", (int)p->ival, p->name); return;

@@ -1,6 +1,6 @@
 # Architecture
 
-How funk 0.1 is built. The reasons behind each choice are in
+How funk is built, as of 2026-12-28. The reasons behind each choice are in
 [design.md](design.md).
 
 ## Pipeline
@@ -24,24 +24,25 @@ source --lex.c--> tokens (layout applied)
 
 | File | Lines | Role |
 |-|-|-|
-| `projects/funk/src/lex.c` | 355 | tokenizer, layout rule |
-| `projects/funk/src/parse.c` | 1937 | recursive-descent parser, desugaring |
-| `projects/funk/src/check.c` | 3174 | data types, classes, SCC analysis, type inference, a chunk's undo |
-| `projects/funk/src/pipeline.c` | 284 | a chunk's passes in order; `FK_SKIP`, `FK_DUMP` |
+| `projects/funk/src/lex.c` | 358 | tokenizer, layout rule |
+| `projects/funk/src/parse.c` | 2083 | recursive-descent parser, desugaring |
+| `projects/funk/src/check.c` | 3358 | data types, classes, SCC analysis, type inference, a chunk's undo |
+| `projects/funk/src/pipeline.c` | 286 | a chunk's passes in order; `FK_SKIP`, `FK_DUMP` |
 | `projects/funk/src/elab.c`, `elab.h` | 739 | dictionary passing, type-class specialization; the later passes' shared state |
-| `projects/funk/src/lift.c` | 323 | lambda lifting |
+| `projects/funk/src/lift.c` | 326 | lambda lifting |
 | `projects/funk/src/fuse.c` | 1190 | fusion of list pipelines into loops |
-| `projects/funk/src/ho.c` | 611 | specialization on function arguments |
+| `projects/funk/src/ho.c` | 635 | specialization on function arguments |
 | `projects/funk/src/reuse.c` | 637 | reuse of list cells, ownership |
-| `projects/funk/src/resolve.c` | 223 | closure conversion |
-| `projects/funk/src/qualify.c` | 443 | module scope: a module's names prefixed, imports' qualifiers resolved |
-| `projects/funk/src/interp.c` | 209 | interpreter |
-| `projects/funk/src/cgen.c` | 1511 | C generator |
-| `projects/funk/src/ffi.c` | 563 | foreign-import glue; the interpreter's compile, cache and load |
+| `projects/funk/src/resolve.c` | 248 | closure conversion |
+| `projects/funk/src/qualify.c` | 451 | module scope: a module's names prefixed, imports' qualifiers resolved |
+| `projects/funk/src/interp.c` | 217 | interpreter |
+| `projects/funk/src/cgen.c` | 1536 | C generator |
+| `projects/funk/src/ffi.c` | 578 | foreign-import glue; the interpreter's compile, cache and load |
 | `projects/funk/src/rt.c`, `rt.h` | 3190 | values, GC, apply, `show`, compare, primitives |
 | `projects/funk/src/prims.def` | 175 | primitive table: C name, funk name, arity, type, whether it can fail |
 | `projects/funk/src/driver.c`, `libfunk.h` | 975 | the library's api: prelude, files, backends, REPL input |
-| `projects/funk/cli/main.c` | 351 | command line and REPL loop, over `libfunk.h` only |
+| `projects/funk/cli/main.c` | 334 | command line and REPL loop, over `libfunk.h` only |
+| `projects/funk/cli/input.h` | 295 | lines into inputs, and installed files, for `funk` and `funk-live` |
 | `projects/funk/src/util.c`, `funk.h` | 887 | allocation, interning, maps with undo, AST types |
 | `lib/prelude.fk` | 640 | standard functions in funk |
 | `projects/funk/tools/embed.c` | 41 | embeds `rt.c`, `rt.h` and the prelude into the binary |
@@ -243,4 +244,4 @@ Output: the embedded runtime source, a global array `G`, one `static V fn_N(V se
 
 ## Build and tests
 
-The CMake build compiles `projects/funk/tools/embed` first, then `libfunk.a` from `projects/funk/src/`, then the `funk` executable from `projects/funk/cli/main.c`. `libfunk.h` is internal: it has no stability promise, and the library holds one session per process, since the compiler's tables and the heap are global. `projects/funk/tools/embed` inlines the local `#include`s of `rt.c` and embeds the result, plus `lib/prelude.fk`, as C arrays in `build/projects/funk/embedded.c`. `tests/CMakeLists.txt` registers one ctest test per check; `tests/check.sh` runs each and documents what it checks.
+The CMake build compiles `projects/funk/tools/embed` first, then `libfunk.a` from `projects/funk/src/`, then the `funk` executable from `projects/funk/cli/main.c`. The functions of `libfunk.h` above its "Tools" line are stable, and a process may hold several sessions, each on its own thread ([embedding.md](../embedding.md)). `projects/funk/tools/embed` inlines the local `#include`s of `rt.c` and embeds the result, plus `lib/prelude.fk`, as C arrays in `build/projects/funk/embedded.c`. `tests/CMakeLists.txt` registers one ctest test per check; `tests/check.sh` runs each and documents what it checks.

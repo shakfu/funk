@@ -28,7 +28,7 @@ const char *tok_name(TokKind k) {
       "character", "string", "'('", "')'", "'['", "']'", "','", "';' or new line", "'`'",
       "'{'", "'}'", "start of block", "end of block (check indentation)", "'='", "'|'", "'->'",
       "'\\'", "'::'", "'..'", "'=>'", "'_'", "'case'", "'of'", "'let'", "'in'", "'where'",
-      "'if'", "'then'", "'else'", "'data'", "'deriving'", "'infixl'", "'infixr'", "'infix'", "'class'", "'instance'", "'do'", "'<-'", "field access"};
+      "'if'", "'then'", "'else'", "'data'", "'deriving'", "'infixl'", "'infixr'", "'infix'", "'class'", "'instance'", "'do'", "'<-'", "field access", "'@'"};
   return names[k];
 }
 
@@ -113,7 +113,7 @@ static void raw_lex(Lexer *L) {
       {"do", T_DO}};
   static const struct { const char *s; TokKind k; } rops[] = {
       {"=", T_EQ},     {"|", T_BAR},     {"->", T_ARROW},  {"\\", T_LAMBDA},
-      {"::", T_DCOLON}, {"..", T_DOTDOT}, {"=>", T_DARROW}, {"<-", T_LARROW}};
+      {"::", T_DCOLON}, {"..", T_DOTDOT}, {"=>", T_DARROW}, {"<-", T_LARROW}, {"@", T_AT}};
   for (;;) {
     skip_space(L);
     Token t = {0};

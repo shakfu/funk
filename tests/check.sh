@@ -172,7 +172,7 @@ error)
   if ("$FUNK" run "$f" "$@" </dev/null >"$tmp/out" 2>&1; exit $?) 2>/dev/null; then fail "expected a failure" "$tmp/out"; fi
   grep -qF -- "$want" "$tmp/out" || { echo "want: $want" >>"$tmp/out"; fail "message" "$tmp/out"; } ;;
 repl)
-  "$FUNK" <"$1" >"$tmp/out" 2>&1
+  "$FUNK" <"$1" 2>&1 | sed "s|$PWD/||g" >"$tmp/out" # funk's own lib/, in a message
   same "${1%.in}.expected" "$tmp/out" ;;
 cli)
   want=$1 out=$2

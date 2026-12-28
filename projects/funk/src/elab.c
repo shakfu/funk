@@ -182,7 +182,7 @@ static Expr *super_path(int from, int to, Expr *e, int line, int col) {
     if (!(CS->classes.a[s].closure & ((uint64_t)1 << to))) continue;
     Expr **a = xmalloc(sizeof *a);
     a[0] = e;
-    const char *sel = intern(xsprintf("$sup.%s.%s", c->name, CS->classes.a[s].name));
+    const char *sel = intern(xsprintf("$sup.%s.%s", c->key, CS->classes.a[s].key));
     return super_path(s, to, app(el_var(sel, line, col), 1, a), line, col);
   }
   BUG();
@@ -307,7 +307,7 @@ static const char *specialize(int g, Type **tys, int n) {
   const char *name = intern(nm.s);
   int old = global_lookup(name);
   Bind *ob0 = old >= 0 ? CS->globals.a[old].bind : NULL;
-  if (old >= 0 && (!ob0 || ob0->from == ob)) return name; /* else cloned from a definition since replaced */
+  if (old >= CS->clones_from && old >= 0 && (!ob0 || ob0->from == ob)) return name; /* else cloned from a definition since replaced */
   bool value = ob->orig->k != E_LAM;
   if (value && g >= CS->chunk_globals && !ST->default_value) return NULL; /* a value of this chunk: its clone could not run before its uses */
   TS *saved = ST->tsub;
@@ -364,7 +364,7 @@ static int var_dicts(Expr *v, Sc *sc, DEnv *env, Expr ***out) {
   InstDef *in;
   if (g >= 0 && CS->globals.a[g].mcls >= 0 && tys[0]->k == TY_CON && (in = find_inst(CS->globals.a[g].mcls, tys[0]->name))) {
     ClassDef *c = &CS->classes.a[in->cls]; /* method at a known instance: $m.C.T.m and its context */
-    const char *m = intern(xsprintf("$m.%s.%s.%s", c->name, in->tycon, c->meths[CS->globals.a[g].midx]));
+    const char *m = intern(xsprintf("$m.%s.%s.%s", c->key, in->tycon, c->meths[CS->globals.a[g].midx]));
     Type *t0 = tys[0];
     v->name = m;
     g = global_lookup(m);
@@ -435,7 +435,7 @@ static Sc *elab_group(Group *g, Sc *sc, DEnv *env) {
 }
 
 static Sc *pat_scope(Pat *p, Sc *sc) {
-  if (p->k == P_VAR) return scope(sc, p->name, NULL);
+  if (PAT_BINDS(p)) sc = scope(sc, p->name, NULL);
   for (int i = 0; i < p->n; i++) sc = pat_scope(p->args[i], sc);
   return sc;
 }
@@ -621,7 +621,7 @@ Bind *dict_bind(InstDef *in) {
   int nf = c->nmeth + c->nsup;
   Expr **fields = xmalloc((size_t)nf * sizeof *fields + 1);
   for (int i = 0; i < c->nmeth; i++) {
-    const char *m = intern(xsprintf("$m.%s.%s.%s", c->name, in->tycon, c->meths[i]));
+    const char *m = intern(xsprintf("$m.%s.%s.%s", c->key, in->tycon, c->meths[i]));
     Pred *mp;
     int k = preds_of(CS->globals.a[global_lookup(m)].type, &mp);
     Expr **a = xmalloc((size_t)k * sizeof *a + 1);
@@ -678,7 +678,7 @@ Nm *el_group_nm(Nm *s, Group *g) {
 bool el_lazy(Nm *s, const char *name) { return nm_kind(s, name) == 2; }
 
 Nm *el_pat_nm(Pat *p, Nm *s) {
-  if (p->k == P_VAR) return el_nm(s, p->name);
+  if (PAT_BINDS(p)) s = el_nm(s, p->name);
   for (int i = 0; i < p->n; i++) s = el_pat_nm(p->args[i], s);
   return s;
 }

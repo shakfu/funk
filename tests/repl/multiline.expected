@@ -1,0 +1,16 @@
+13
+6
+[1,2]
+120
+"!"
+2
+3
+12
+<repl>:1:14: error: expected an expression, found end of input
+"next ("
+False
+3
+(+) :: Num a => a -> a -> a
+'a' :: Char
+("zero","more")
+2

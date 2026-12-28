@@ -1,0 +1,2 @@
+-- expect: a range needs an end
+main = print (take 3 [1 ..])

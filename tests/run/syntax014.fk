@@ -1,0 +1,75 @@
+-- Type synonyms, newtype, as-patterns and list comprehensions.
+type Name = String
+type Pair a = (a, a)
+type Env v = [(Name, v)]
+type Opt = Maybe            -- a type constructor under another name
+type Step = Int -> Int
+type Table = Env (Pair Int)
+newtype Age = Age Int deriving (Show, Eq, Ord)
+newtype Box a = Box { inside :: a } deriving Show
+data Person = Person { name :: Name, age :: Age, tags :: Env Int } deriving Show
+
+class Describe a where
+  describe :: a -> Name
+type Folk = Person
+instance Describe Folk where
+  describe q@(Person n (Age a) _) = n ++ " " ++ show a ++ " " ++ show (length q.tags)
+
+swap2 :: Pair a -> Pair a
+swap2 (a, b) = (b, a)
+
+look :: Name -> Env v -> Opt v
+look _ [] = Nothing
+look k ((k2, v) : rest) = if k == k2 then Just v else look k rest
+
+twice :: Step -> Step
+twice f = \x -> f (f x)
+
+-- as-patterns: arguments, nested, case, lambda, let, literals
+dup1 :: [Int] -> [Int]
+dup1 all@(x : _) = x : all
+dup1 none@[] = none
+
+runs :: [Int] -> [[Int]]
+runs [] = []
+runs whole@(x : rest@(y : _))
+  | x == y = case runs rest of { more@(g : gs) | length more > 0 -> (x : g) : gs; _ -> [whole] }
+runs (x : rest) = [x] : runs rest
+
+near :: Int -> String
+near n@0 = "zero " ++ show n
+near n@m = show (n + m)
+
+num :: Float -> Float
+num z@1 = z + 0.5
+num z = z
+
+inc :: [Int] -> [Int]
+inc l@(x : xs) | x > 100 = l
+               | otherwise = x + 1 : inc xs
+inc [] = []
+
+whole@(left, right@(mid, _)) = (1, (2, 3))
+
+-- comprehensions
+pyth n = [(a, b, c) | a <- [1 .. n], b <- [a .. n], c <- [b .. n], a * a + b * b == c * c]
+primes n = [p | p <- [2 .. n], null [d | d <- [2 .. p - 1], p `mod` d == 0]]
+justs ms = [x | Just x <- ms]
+lets xs = [y + z | x <- xs, let y = x * 2; z = 1, odd x, y > 2]
+shadowing map filter = [map + filter + concatMap | concatMap <- [1, 2], concatMap > 0]
+squares :: Int -> Int
+squares n = sum [x * x | x <- [1 .. n], even x]
+
+main = do
+  let p = Person "Ann" (Age 41) [("x", 1), ("y", 2)]
+  print p
+  putStrLn (describe p)
+  print (p.age < Age 42, (Box 'c').inside)
+  print (swap2 (1, 2), look "b" [("a", 1), ("b", 2)], twice (* 3) 7)
+  print (dup1 [1, 2], dup1 [], runs [1, 1, 2, 3, 3, 3])
+  print (near 0, near 4, num 1, num 2, inc [1, 2, 200, 3])
+  print (whole, left, right, mid)
+  print ((\t@(a, _) -> (a, t)) (1, 'x'), case [5] of { v@[_] -> v; v -> [] })
+  print (pyth 20, primes 30)
+  print (justs [Just 1, Nothing, Just 3], lets [1 .. 5], shadowing 10 20, squares 10)
+  print ([1 | True], [1 | False], [(c, n) | c <- unpack "ab", n <- [1, 2]], [(i, j) | (i, j@2) <- zip [1 ..  4] [2, 3, 2, 3]])

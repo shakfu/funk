@@ -1,0 +1,7 @@
+-- With --audio and no `dirt` or `sig`, a slot plays SuperDirt's synths, and a
+-- sound that is missing is named once.
+d1 $ s "bd*2 superkick"
+  # gain 0.9
+:wait 2000
+d2 $ s "bd"
+:wait 500

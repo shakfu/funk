@@ -1,0 +1,3 @@
+-- expect: evaluation is strict, so `!` is not needed
+f x !y = x
+main = print (f 1 2)

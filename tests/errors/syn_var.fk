@@ -1,0 +1,3 @@
+-- expect: type variable `y` is not a parameter of the type synonym
+type A x = [y]
+main = print 1

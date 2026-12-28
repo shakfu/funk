@@ -1,0 +1,43 @@
+-- a comment, then inputs of several lines
+sum [1, 2]
+  + 10
+total xs = go 0 xs
+  where
+    go n [] = n
+    go n (y : ys) =
+      go (n + y) ys
+total [1, 2, 3]
+print [
+  1,
+  2
+]
+fact :: Int -> Int
+fact n = if n < 2 then 1 else n * fact (n - 1)
+fact 5
+class Loud a where
+  loud :: a -> String
+  loud _ = "!"
+instance Loud Int
+loud (3 :: Int)
+length [1,
+-- , 5
+  2]
+1 + 2
+
+  3 * 4
+unclosed (1 +
+"next ("
+'(' == 'x'
+let f' x = x in f' 3
+:t (+)
+  :t 'a'
+:{
+g 0 = "zero"
+
+g n = "more"
+:}
+(g 0, g 1)
+x = 1
+y = x + {- a comment
+ over lines -} 1
+y

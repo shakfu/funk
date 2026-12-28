@@ -12,6 +12,16 @@ Generated C speed reached its target: geometric mean 1.18x C on the core suite, 
 
 ## High
 
+### Release 0.14 ([docs/dev/roadmap.md](docs/dev/roadmap.md))
+
+- [ ] Review the licence before a public binary: `lib/kernels.fk`, `control.fk`, `pattern.fk` and `synthdefs.fk` hold ports of GPL sources. MIT until then (decided 2026-12-28).
+
+- [ ] Run `.github/workflows/release.yml` by hand on GitHub once; its Intel macOS and Linux arm64 rows have not run.
+
+- [ ] Sign and notarize the macOS programs and plugin.
+
+- [ ] `--watch` in the plugin, and an editor package.
+
 ### Test environment
 
 - [x] The scsynth oracles failed falsely when sc3-plugins' classes were installed without its server plugins: SuperDirt built a `dirt_delay` that scsynth refused. They now skip, naming the UGens. Done 2026-11-18 ([docs/dev/261118-reverb-kernel-cost.md](docs/dev/261118-reverb-kernel-cost.md#open)).
@@ -76,11 +86,13 @@ Generated C speed reached its target: geometric mean 1.18x C on the core suite, 
 
 - [ ] `Floating` (`pi`, `sin` on patterns); not yet a numbered gap in tidal-comparison.md.
 
-- [ ] `:l` of a file a second time rejects its classes and instances: "class `Big` is already defined", "duplicate instance `Show Sq`". Found 2026-11-11, on HEAD too.
+- [x] `:l` of a file a second time rejected its classes and instances. Done 2026-12-28. Open: a class with default methods, or whose methods name a type of the same file, takes a new one of the session's 64 classes at each load.
 
-- [ ] The REPL reads one line per input, so a signature and its definition need `:{ :}`; GHCi accepts them on separate lines.
+- [x] The REPL read one line per input. Done 2026-12-28, in funk-live too (`projects/funk/cli/input.h`).
 
 - [ ] `funk repl` overflows the stack on `foldl` over 20M elements (predates 0.12).
+
+- [ ] `make tree-sitter` fails on `lib/kernels.fk:1760` and `lib/pattern.fk:8`, which funk accepts. Found 2026-12-28; both lines are older.
 
 - [ ] Fix stale docs: `^name`'s reason in `docs/music.md`; `euclid` in `docs/dev/combinators.md`'s differences.
 

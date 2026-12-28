@@ -1,0 +1,14 @@
+module shapes (Points, Name, Wrapped, name, wrap, count) where
+type Pair a = (a, a)
+type Points a = [Pair a]
+type Name = String
+newtype Wrapped = Wrapped (Points Int)
+
+name :: Int -> Name
+name n = "n" ++ show n
+
+wrap :: Points Int -> Wrapped
+wrap = Wrapped
+
+count :: Wrapped -> Int
+count (Wrapped ps) = sum [a + b | (a, b) <- ps]

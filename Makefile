@@ -8,7 +8,8 @@
 #   make SANITIZE=undefined test   the same with funk built under UBSan
 #   make SANITIZE=address test     under ASan; set ASAN_OPTIONS=detect_leaks=0 on Linux
 #   make bench | bench-report      time funk against C; see bench/README.md
-#   make install                   install funk into ~/.local/bin
+#   make install                   install funk, funk-live, the libraries and headers
+#                                  into PREFIX, default ~/.local
 #   make demo                      play examples/demo.txt through funk-live to the
 #                                  default audio output, about 65 s
 #   make clap                      build build/clap/funk-live.clap (FUNK_CLAP)
@@ -25,6 +26,7 @@ BUILD_TYPE ?= RelWithDebInfo
 SANITIZE ?=
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 ARGS ?=
+PREFIX ?= $(HOME)/.local
 D2 ?= d2
 DIAGRAMS := $(wildcard docs/media/*.d2)
 BUILD := build
@@ -78,8 +80,7 @@ docs/media/%.pdf: docs/media/%.d2
 	$(D2) $< $@
 
 install: funk
-	install -d $(HOME)/.local/bin
-	install -m 755 $(BUILD)/funk $(HOME)/.local/bin/funk
+	$(CMAKE) --install $(BUILD) --prefix $(PREFIX)
 
 clean:
 	rm -rf build funk

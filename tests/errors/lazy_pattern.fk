@@ -1,0 +1,3 @@
+-- expect: lazy patterns, `~p`, are not supported
+f ~x = x
+main = print (f 1)

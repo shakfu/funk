@@ -1,0 +1,4 @@
+-- expect: type `A` is already defined
+type A = Int
+data A = B
+main = print 1

@@ -1,0 +1,15 @@
+3
+f :: (Int, Int) -> Int
+P 3
+4
+3
+3
+<repl>:1:12: error: unknown type `Nope`
+<repl>:1:6: error: unknown type `Bad`
+[2,4,6]
+<repl>:1:5: warning: non-exhaustive patterns in `ys`; not matched: []
+([1,2],1)
+W 1
+<repl>:1:1: warning: non-exhaustive patterns in `zs`; not matched: []
+([7,8],7)
+7

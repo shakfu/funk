@@ -1,0 +1,5 @@
+-- expect: type `A` expects 1 argument, got 0
+type A x = [x]
+f :: A -> Int
+f x = 1
+main = print 1

@@ -16,7 +16,19 @@ Every output below comes from `funk-live --no-sleep --cycle 2000`. Note-offs are
 
 ## Quick start
 
-Build `funk-live` with MIDI output, through the vendored `thirdparty/libremidi`:
+To hear sound with no synth and no MIDI, play a file through the built-in SuperDirt synths, `s "superkick"` and the like. Each save plays what changed ([Watching a file](#watching-a-file)):
+
+```sh
+make
+build/funk-live --audio --watch set.fk
+```
+
+```haskell
+d1 $ s "superkick*4"
+  # gain 0.9
+```
+
+The rest of this section plays notes over MIDI. Build `funk-live` with MIDI output, through the vendored `thirdparty/libremidi`; the release binaries have it:
 
 ```sh
 cmake -B build -DFUNK_LIBREMIDI=ON
@@ -384,11 +396,32 @@ They clamp, not fail, so a typo cannot stop playback. `mapP (+ 12)` changes the 
 
 ### funk-live
 
-Input is funk REPL input: declarations, expressions, and these commands:
+Input is funk REPL input: declarations, expressions, and the commands below. An input may span lines, as a Tidal block does:
+
+```haskell
+d1 $ stack [
+  s "bd*2",
+  s "~ cp"
+]
+  # gain 0.8
+```
+
+These lines continue an input:
+
+- an indented line, or a comment;
+
+- a line that starts with `]`, `)`, `}` or `,` while a bracket is open;
+
+- the definition after its signature;
+
+- at a terminal, any line after an unfinished one, up to a blank line.
+
+A blank line ends an input. Between `:{` and `:}`, which Tidal's editor plugins send, lines are taken as they are.
+
 
 | Command | Effect |
 |-|-|
-| `:l FILE` | load a file; if it defines `pat`, play it |
+| `:l FILE` | load a file, again after an edit; if it defines `pat`, play it |
 | `:cycle MS` | set the cycle's length from the next window; the beat continues |
 | `:stop`, `:play` | silence and resume; the clock keeps running |
 | `:wait MS` | play for `MS` ms; for scripts |
@@ -397,12 +430,14 @@ Input is funk REPL input: declarations, expressions, and these commands:
 | Option | Effect |
 |-|-|
 | `FILE` | load `FILE` at start |
-| `--script FILE` | run `FILE`'s lines as input, then exit |
+| `--watch FILE` | play `FILE`, and at each save what changed in it |
+| `--script FILE` | run `FILE`'s inputs, then exit |
+| `--audio` | play the slots through `dirt`, `d.superDirt` if none is given, and `sig`, to the audio output |
 | `--port N`, `--list` | send to output port `N`; list the ports |
 | `--virtual NAME` | name the virtual port (default `funk-live`) |
 | `--cycle MS` | the cycle's length (default 1739.13, Tidal's 0.575 cycles a second) |
 | `--print`, `--no-sleep` | print messages instead of sending them; run on a virtual clock |
-| `-M DIR` | search `DIR` for modules |
+| `-M DIR` | search `DIR` for modules, before funk's own; repeatable |
 | `--dirt [HOST:]PORT` | send `pat`, a control pattern, to SuperDirt as Tidal does, in place of MIDI; SuperDirt listens on 57120 ([dev/dirt.md](dev/dirt.md)) |
 
 Errors leave the music playing:
@@ -410,6 +445,38 @@ Errors leave the music playing:
 - **A definition that fails to compile, or fails as it is evaluated,** leaves the playing `pat`.
 
 - **A `pat` that fails as it plays,** such as one that divides by zero, stops. It stays silent until `pat` is defined again.
+
+- **A sound that `dirt` lacks,** such as `s "bd"` without samples loaded, is named once.
+
+### Watching a file
+
+`funk-live --watch FILE` takes `FILE` from any editor. A block is an input, or adjacent lines of definitions, so a function's clauses stay together. At each save:
+
+- A new or edited block is evaluated. Comments and spacing do not count as edits.
+
+- After a changed definition, so are the later blocks that use its name.
+
+- A slot whose block is gone, or commented out, goes silent.
+
+- A block that fails is reported with its line in `FILE`, and tried again at the next save. What it would replace plays on, and no slot is silenced.
+
+At start every block is evaluated, in order, so a `hush` in the file silences what is above it. A file of definitions and imports alone, such as those in [examples/tidal](../examples/tidal), is a module: it is loaded whole at each change, and its definitions may be in any order. The prompt still takes input.
+
+### Coming from Tidal
+
+`d1` to `d16`, `p "name"`, `hush`, `solo`, `mute`, `once`, `xfade` and `setcps` work as in Tidal, and most patterns run unchanged. The differences you will meet first:
+
+- `d.superDirt` has SuperDirt's synths and effects, not Dirt-Samples. `scripts/dirt-samples.py` fetches the samples; [examples/tidal](../examples/tidal/README.md) loads them by name. `--dirt 57120` plays through a running SuperDirt instead.
+
+- Lists are strict: `[0 ..]` is an error, as is a list defined through itself.
+
+- `String` is not a list of `Char`. There are no higher-kinded classes and no `Rational` times.
+
+- `f . g` needs its spaces: `f.g` reads a field.
+
+- A plain name you define shadows an imported one at the prompt, but clashes with it in a file loaded as a module.
+
+[dev/tidal-comparison.md](dev/tidal-comparison.md) lists every difference. Type synonyms, as-patterns and list comprehensions are Haskell's.
 
 ### The CLAP plugin
 

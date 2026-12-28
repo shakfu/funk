@@ -158,9 +158,9 @@ static Scope *group(Group *g, Fn *f, Scope *sc) {
 }
 
 static Scope *pat(Pat *p, Fn *f, Scope *sc) {
-  if (p->k == P_VAR) {
+  if (PAT_BINDS(p)) {
     p->slot = f->nslots++;
-    return push(sc, p->name, f, p->slot, NULL, false);
+    sc = push(sc, p->name, f, p->slot, NULL, false);
   }
   for (int i = 0; i < p->n; i++) sc = pat(p->args[i], f, sc);
   return sc;

@@ -1,0 +1,4 @@
+-- expect: `forall` is not supported
+f :: forall a. a -> a
+f x = x
+main = print (f 1)

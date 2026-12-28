@@ -73,6 +73,7 @@ endif()
 
 add_executable(funk cli/main.c)
 target_compile_options(funk PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_compile_definitions(funk PRIVATE FUNK_LIB_DIR="${funk_SOURCE_DIR}/lib") # when run from the build
 target_link_libraries(funk PRIVATE libfunk)
 if(NOT CMAKE_CROSSCOMPILING)
   add_executable(funk_tool ALIAS funk)
@@ -83,7 +84,8 @@ endif()
 if(CMAKE_SOURCE_DIR STREQUAL funk_SOURCE_DIR)
   install(TARGETS funk RUNTIME DESTINATION bin)
   install(TARGETS libfunk EXPORT funkTargets ARCHIVE DESTINATION lib PUBLIC_HEADER DESTINATION include)
-  install(DIRECTORY ${funk_SOURCE_DIR}/lib/ DESTINATION share/funk/lib FILES_MATCHING PATTERN "*.fk") # for funk_module_dir
+  install(DIRECTORY ${funk_SOURCE_DIR}/lib/ DESTINATION share/funk/lib FILES_MATCHING PATTERN "*.fk") # funk and funk-live look here
+  install(DIRECTORY ${funk_SOURCE_DIR}/examples DESTINATION share/funk FILES_MATCHING PATTERN "*.fk" PATTERN "demo.txt" PATTERN "ffi" EXCLUDE)
   install(EXPORT funkTargets NAMESPACE funk:: DESTINATION lib/cmake/funk)
   include(CMakePackageConfigHelpers)
   write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/funkConfigVersion.cmake COMPATIBILITY ExactVersion)

@@ -132,7 +132,7 @@ static void q_sig(Q *q, Sig *s) {
 
 static void q_pat(Q *q, Pat *p) {
   if (p->k == P_CON) p->name = ren_con(q, p->name, p->line, p->col);
-  if (p->k == P_VAR) bind_local(q, p->name, p->line, p->col);
+  if (PAT_BINDS(p)) bind_local(q, p->name, p->line, p->col);
   for (int i = 0; i < p->n; i++) q_pat(q, p->args[i]);
 }
 
@@ -155,7 +155,7 @@ static void q_expr(Q *q, Expr *e) {
   if (!e) return;
   int mark = q->scope.n;
   switch (e->k) {
-  case E_VAR: e->name = ren_value(q, e->name, e->line, e->col); break;
+  case E_VAR: if (!e->global_ref) e->name = ren_value(q, e->name, e->line, e->col); break;
   case E_CON: e->name = ren_con(q, e->name, e->line, e->col); break;
   case E_APP:
   case E_RECORD:
@@ -241,6 +241,7 @@ static Exports *all_exports(Module *m) {
         add(ex, NS_VALUE, with_prefix(d->name, d->cons[j].labels[k]), d->name); /* T.f */
     }
   }
+  for (int i = 0; i < m->nsyns; i++) add(ex, NS_TYPE, m->syns[i]->name, NULL);
   for (int i = 0; i < m->nstructs; i++) {
     StructDecl *s = m->structs[i];
     add(ex, NS_TYPE, s->name, NULL);
@@ -370,6 +371,7 @@ static Exports *qualify(Module *m, const char *prefix, ImportInfo *imps, int nim
     for (int j = 0; j < d->nc; j++) define(&q, &q.cons, NS_CON, d->cons[j].name, d->cons[j].line, d->cons[j].col);
   }
   for (int i = 0; i < m->nstructs; i++) define(&q, &q.types, NS_TYPE, m->structs[i]->name, m->structs[i]->line, m->structs[i]->col);
+  for (int i = 0; i < m->nsyns; i++) define(&q, &q.types, NS_TYPE, m->syns[i]->name, m->syns[i]->line, m->syns[i]->col);
   Exports *all = all_exports(m), *ex = m->exports_listed && prefix ? list_exports(&q, m, all) : all; /* the program's `module Main (main)`: ignored */
 
   for (int i = 0; i < m->nb; i++) {
@@ -429,6 +431,11 @@ static Exports *qualify(Module *m, const char *prefix, ImportInfo *imps, int nim
     StructDecl *s = m->structs[i];
     s->name = ren_type(&q, s->name, s->line, s->col);
     for (int j = 0; j < s->nf; j++) q_type(&q, s->fields[j].type);
+  }
+  for (int i = 0; i < m->nsyns; i++) {
+    SynDecl *s = m->syns[i];
+    s->name = ren_type(&q, s->name, s->line, s->col);
+    q_type(&q, s->body);
   }
   xfree(q.values.a);
   xfree(q.types.a);

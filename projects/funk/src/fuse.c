@@ -25,7 +25,7 @@ static bool in(Nm *s, const char *name) {
 }
 
 static Nm *pat_nm(Pat *p, Nm *s) {
-  if (p->k == P_VAR) return nm(s, p->name);
+  if (PAT_BINDS(p)) s = nm(s, p->name);
   for (int i = 0; i < p->n; i++) s = pat_nm(p->args[i], s);
   return s;
 }
